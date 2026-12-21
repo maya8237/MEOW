@@ -71,7 +71,7 @@ def check(project, home):
 
 
 def copy(project, name="scout", folder="meow"):
-    return project / ".claude" / "agents" / folder / f"{name}.md"
+    return project / ".claude" / "agents" / f"{name}.md"
 
 
 def test_project_agent_is_written_with_only_allowlisted_fields(project, home):
@@ -219,8 +219,8 @@ def test_local_agents_go_to_their_own_folder_and_are_excluded_from_git(project, 
     exclude = (project / ".git" / "info" / "exclude").read_text(encoding="utf-8")
 
     assert copy(project, folder="meow-local").is_file()
-    assert not copy(project).exists()
-    assert "/.claude/agents/meow-local/" in exclude
+    assert frontmatter.parse(copy(project))[0]["meow-managed"] == "local"
+    assert "/.claude/agents/scout.md" in exclude
     status = subprocess.run(
         ["git", "status", "--porcelain", "--untracked-files=all"],
         cwd=project,
@@ -247,7 +247,7 @@ def test_user_agents_go_to_the_users_claude_folder(project, home):
 
     sync(project, home)
 
-    assert (home / ".claude" / "agents" / "meow" / "scout.md").is_file()
+    assert (home / ".claude" / "agents" / "scout.md").is_file()
     assert not copy(project).exists()
 
 

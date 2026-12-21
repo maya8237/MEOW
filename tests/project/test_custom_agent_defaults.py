@@ -45,9 +45,9 @@ def test_your_agents_sync_at_every_scope_without_a_flag(project, home):
 
     sync(project, home)
 
-    assert (project / ".claude" / "agents" / "meow" / "p.md").is_file()
-    assert (project / ".claude" / "agents" / "meow-local" / "l.md").is_file()
-    assert (home / ".claude" / "agents" / "meow" / "u.md").is_file()
+    assert (project / ".claude" / "agents" / "p.md").is_file()
+    assert (project / ".claude" / "agents" / "l.md").is_file()
+    assert (home / ".claude" / "agents" / "u.md").is_file()
 
 
 def test_markdown_agents_sync_without_a_flag(project, home):
@@ -58,7 +58,7 @@ def test_markdown_agents_sync_without_a_flag(project, home):
 
     sync(project, home)
 
-    assert (project / ".claude" / "agents" / "meow" / "m.md").is_file()
+    assert (project / ".claude" / "agents" / "m.md").is_file()
 
 
 def test_false_opts_out(project, home):
@@ -102,4 +102,4 @@ def test_ejected_builtin_syncs_when_it_opts_in(project, home):
 
     sync(project, home)
 
-    assert (project / ".claude" / "agents" / "meow" / "explorer.md").is_file()
+    assert (project / ".claude" / "agents" / "explorer.md").is_file()

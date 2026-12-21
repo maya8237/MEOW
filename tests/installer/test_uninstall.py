@@ -404,3 +404,16 @@ def test_uninstall_removes_generated_workflows_and_preserves_native_files(tmp_pa
     own.write_text("my workflow")
     module["remove_published_workflows"](folder)
     assert not generated.exists() and own.read_text() == "my workflow"
+
+
+def test_uninstall_removes_owned_agents_but_preserves_user_prompts(tmp_path):
+    module = runpy.run_path(str(SCRIPT))
+    root = tmp_path / "agents"
+    root.mkdir()
+    owned = root / "copy.md"
+    owned.write_text("---\nname: copy\nmeow-managed: project\n---\nBody\n")
+    user = root / "mine.md"
+    text = "---\nname: mine\ndescription: Mine\n---\nExample:\nmeow-managed: project\n"
+    user.write_text(text)
+    module["remove_published_agents"](root)
+    assert not owned.exists() and user.read_text() == text

@@ -96,8 +96,8 @@ def test_migration_moves_plugins_and_removes_old_marketplaces(project, home):
     assert old_layout(project, apply=True)
 
     skills = project / ".claude" / "skills"
-    assert (skills / "meow-project" / "skills" / "team" / "SKILL.md").is_file()
-    assert (skills / "meow-local" / "skills" / "mine" / "SKILL.md").is_file()
+    assert (skills / "team/SKILL.md").is_file()
+    assert (project / ".meow/local/skills/mine/SKILL.md").is_file()
     for gone in ("plugin", ".claude-plugin", "linked", "local/plugin"):
         assert not (project / ".meow" / gone).exists(), gone
     assert json.loads((project / ".claude" / "settings.json").read_text()) == {
@@ -129,9 +129,9 @@ def test_config_entries_naming_old_folders_are_rewritten(project, home):
 
     text = (project / ".meow" / "config.toml").read_text()
     assert "# keep me" in text
-    assert '".claude/skills/meow-project/skills"' in text
+    assert '".claude/skills"' in text
     local = (project / ".meow" / "config.local.toml").read_text()
-    assert 'path = ".claude/skills/meow-local/skills", roles = ["generator"]' in local
+    assert 'path = ".meow/local/skills", roles = ["generator"]' in local
     assert names(project) == {"team", "mine"}
 
 
@@ -145,13 +145,13 @@ def test_old_hooks_json_keeps_hand_written_entries(project, home):
 
     old_layout(project, apply=True)
 
-    new = project / ".claude" / "skills" / "meow-project" / "hooks" / "hooks.json"
+    new = project / ".meow/migrations/plugins/project/hooks/hooks.json"
     assert json.loads(new.read_text())["hooks"]["Stop"] == [mine]
 
 
 def test_name_taken_in_the_new_folder_is_left_behind_and_reported(project, home):
     old_plugin(project / ".meow", "meow-project", ("team",))
-    skill(project / ".claude" / "skills" / "meow-project" / "skills", "team")
+    skill(project / ".claude" / "skills", "team")
 
     lines = old_layout(project, apply=True)
 
@@ -172,22 +172,17 @@ def test_any_meow_command_migrates_through_onboarding(project, home):
     assert names(project) == {"team"}
 
 
-def test_personal_plugins_stay_out_of_git(project, home):
-    skills = project / ".claude" / "skills"
-    for name in ("meow-local", "meow-project-linked", "meow-project"):
-        write(skills / name / "skills" / "a" / "SKILL.md", "")
-
-    status = subprocess.run(
-        ["git", "status", "--porcelain", "-uall", ".claude"],
+def test_personal_skills_stay_private_after_wrapper_migration(project, home):
+    skill(project / ".claude/skills/meow-local/skills", "private")
+    skill(project / ".claude/skills/meow-project/skills", "team")
+    old_layout(project, apply=True)
+    assert (project / ".meow/local/skills/private/SKILL.md").is_file()
+    assert (project / ".claude/skills/team/SKILL.md").is_file()
+    result = subprocess.run(
+        ["git", "check-ignore", "-q", ".meow/local/skills/private/SKILL.md"],
         cwd=project,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-
-    assert "meow-project/skills/a" in status
-    assert "meow-local" not in status
-    assert "meow-project-linked" not in status
+    )
+    assert result.returncode == 0
 
 
 def test_sync_commands_migrate_before_loading_config(project, home, capsys):
@@ -203,10 +198,10 @@ def test_sync_commands_migrate_before_loading_config(project, home, capsys):
     parse = _build_arg_parser().parse_args
 
     skills_command(parse(["skills", "sync"]), project)
-    assert (project / ".claude/skills/meow-project/skills/team/SKILL.md").is_file()
+    assert (project / ".claude/skills/team/SKILL.md").is_file()
 
     old_plugin(project / ".meow" / "local", "meow-local", ("mine",))
     sync_command(parse(["sync", "--auto"]), project)
     message = json.loads(capsys.readouterr().out.splitlines()[-1])["systemMessage"]
     assert "moved from" in message
-    assert (project / ".claude/skills/meow-local/skills/mine/SKILL.md").is_file()
+    assert (project / ".meow/local/skills/mine/SKILL.md").is_file()

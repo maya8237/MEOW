@@ -27,10 +27,6 @@ def project(tmp_path):
     return root
 
 
-def plugin(project: Path, scope: str) -> Path:
-    return project / ".claude" / "skills" / f"meow-{scope}"
-
-
 def published(project: Path, name: str) -> Path:
     return project / ".claude" / "skills" / name
 
@@ -42,6 +38,11 @@ def skill(directory: Path, name: str) -> None:
         f"---\nname: {name}\ndescription: Does {name}.\n---\n\nBody.\n",
         encoding="utf-8",
     )
+
+
+def external_skill(project, name):
+    skill(project / "shared-skills", name)
+    (project / ".meow/config.toml").write_text('[custom]\nskills=["shared-skills"]\n')
 
 
 def sync(project, home, scopes=("local", "project", "user")):
@@ -63,17 +64,16 @@ def manifest(root: Path) -> dict:
 
 
 def test_hand_made_skill_in_every_scope_is_published_natively(project, home):
-    skill(plugin(project, "local") / "skills", "mine")
-    skill(plugin(project, "project") / "skills", "team")
+    skill(project / ".meow/local/skills", "mine")
+    skill(project / ".claude/skills", "team")
     skill(home / ".meow" / "plugin" / "skills", "everywhere")
 
     assert sync(project, home)
 
     # Claude Code watches these folders, so no restart or settings entry.
     assert (published(project, "mine") / "SKILL.md").is_file()
-    assert (published(project, "team") / ".meow-managed").read_text().strip() == (
-        "project"
-    )
+    assert (published(project, "team") / "SKILL.md").is_file()
+    assert not (published(project, "team") / ".meow-managed").exists()
     assert (home / ".claude" / "skills" / "everywhere" / "SKILL.md").is_file()
     assert not (home / ".claude" / "settings.json").exists()
     assert not (project / ".claude" / "settings.json").exists()
@@ -101,7 +101,7 @@ def test_scopes_without_skills_are_left_alone(project, home):
 
 
 def test_scope_option_limits_what_is_registered(project, home):
-    skill(plugin(project, "project") / "skills", "team")
+    external_skill(project, "team")
     skill(home / ".meow" / "plugin" / "skills", "everywhere")
 
     sync(project, home, ("user",))
@@ -174,9 +174,9 @@ def test_removed_skill_loses_only_its_own_published_copy(project, home):
 
 
 def test_config_entry_for_the_conventional_folder_publishes_once(project, home):
-    skill(plugin(project, "project") / "skills", "team")
+    skill(project / ".claude/skills", "team")
     (project / ".meow" / "config.toml").write_text(
-        '[custom]\nskills = [".claude/skills/meow-project/skills"]\n',
+        '[custom]\nskills = [".claude/skills"]\n',
         encoding="utf-8",
     )
 
@@ -222,7 +222,7 @@ def test_the_old_user_plugin_directory_entry_is_removed(project, home):
 
 
 def test_unpublished_skills_are_reported_without_changes(project, home):
-    skill(plugin(project, "local") / "skills", "mine")
+    skill(project / ".meow/local/skills", "mine")
 
     problems = check(project, home)
 
@@ -235,7 +235,7 @@ def test_skills_sync_command_registers_and_check_flags_drift(project, home, caps
     from meow.cli.parser import _build_arg_parser
     from meow.cli.skills_cli import skills_command
 
-    skill(plugin(project, "local") / "skills", "mine")
+    skill(project / ".meow/local/skills", "mine")
     parser = _build_arg_parser()
 
     with pytest.raises(ValueError, match="meow skills sync"):
@@ -291,7 +291,7 @@ def test_deleted_user_copy_is_restored(project, home):
 
 
 def test_deleted_published_copy_is_restored(project, home):
-    skill(plugin(project, "project") / "skills", "team")
+    external_skill(project, "team")
     sync(project, home)
     shutil.rmtree(published(project, "team"))
 
@@ -303,11 +303,12 @@ def test_deleted_published_copy_is_restored(project, home):
 def test_a_skill_the_user_wrote_is_never_replaced(project, home):
     own = project / ".claude" / "skills" / "team"
     skill(project / ".claude" / "skills", "team")
-    skill(plugin(project, "project") / "skills", "team")
+    external_skill(project, "team")
 
-    problems = sync(project, home)
-
-    assert any("MEOW did not" in problem for problem in problems)
+    before = (own / "SKILL.md").read_bytes()
+    with pytest.raises(ValueError, match="defined twice"):
+        sync(project, home)
+    assert (own / "SKILL.md").read_bytes() == before
     assert not (own / ".meow-managed").exists()
 
 
@@ -315,15 +316,15 @@ def test_local_copies_are_excluded_from_git_without_touching_gitignore(project, 
     import subprocess
 
     subprocess.run(["git", "init", "-q"], cwd=project, check=True)
-    skill(plugin(project, "local") / "skills", "mine")
+    skill(project / ".meow/local/skills", "mine")
 
     sync(project, home)
 
     exclude = (project / ".git" / "info" / "exclude").read_text()
     assert "/.claude/skills/mine/" in exclude
     assert not (project / ".gitignore").exists()
-    skill(plugin(project, "local") / "skills", "mine2")
-    shutil.rmtree(plugin(project, "local") / "skills" / "mine")
+    skill(project / ".meow/local/skills", "mine2")
+    shutil.rmtree(project / ".meow/local/skills" / "mine")
     sync(project, home)
     exclude = (project / ".git" / "info" / "exclude").read_text()
     assert "/.claude/skills/mine2/" in exclude

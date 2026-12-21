@@ -870,7 +870,18 @@ class Agent:
                     )
         values.extend(self.customizations().skills_for(role.lower()))
         values.extend(entry for entry in built_in or [] if entry)
-        return list(dict.fromkeys(values))
+        custom = {
+            name: skill
+            for skill in self.customizations().skills
+            for name in (skill.name, skill.qualified_name)
+        }
+        return list(
+            dict.fromkeys(
+                custom[value].qualified_name if value in custom else value
+                for value in values
+                if value not in custom or custom[value].applies_to(role.lower())
+            )
+        )
 
     def _apply_skills(self, role: str, extra_options: dict) -> None:
         """Resolve the role's skills and load the custom-skill plugin if any."""

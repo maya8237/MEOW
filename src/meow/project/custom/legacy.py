@@ -4,8 +4,8 @@ Earlier versions served project and local plugins as directory marketplaces
 (`.meow/plugin`, `.meow/local/plugin`, and `linked/plugin` beside them)
 declared in `.claude/settings*.json`. Claude Code keeps one marketplace
 registry per user, so every checkout and worktree claimed the same `meow-*`
-names and broke the others ("Marketplace file not found"). Those plugins now
-live in `.claude/skills/meow-<scope>/` (`sources.scope_plugin_dir`).
+names and broke the others ("Marketplace file not found"). Skill sources now
+live in native Claude folders; private sources remain under `.meow/local/`.
 
 The old layout is migrated, not supported: MEOW no longer reads it. Migration
 runs before configuration loads (any MEOW command's onboarding check, `meow
@@ -15,12 +15,18 @@ rewritten before it could fail.
 
 import json
 import shutil
+import tempfile
 from pathlib import Path
 
 import tomlkit
 
 from meow.common.atomic import set_aside
-from meow.project.custom.sources import legacy_plugin_dir, scope_plugin_dir
+from meow.project.custom.flat_skills import FLAT_SCOPES, MARKER, _owner, _tree
+from meow.project.custom.sources import (
+    conventional_dir,
+    legacy_plugin_dir,
+    scope_plugin_dir,
+)
 
 LEGACY_MARKETPLACES = (
     "meow-project",
@@ -46,18 +52,36 @@ def _prune(directory: Path) -> None:
         directory = directory.parent
 
 
-def _move_skills(old: Path, new: Path) -> list[str]:
-    """Move each skill folder over; returns the names left behind (taken)."""
+def _archive(old: Path, project_dir: Path) -> Path:
+    root = project_dir / ".meow/migrations"
+    root.mkdir(parents=True, exist_ok=True)
+    target = Path(tempfile.mkdtemp(prefix=old.name + ".", dir=root)) / old.name
+    shutil.move(str(old), str(target))
+    return target
+
+
+def _move_skills(
+    old: Path, new: Path, project_dir: Path
+) -> tuple[list[str], list[Path]]:
+    """Promote original skills; archive edited copies before replacing them."""
     kept = []
+    archived = []
     folders = sorted((old / "skills").glob("*")) if (old / "skills").is_dir() else []
     for item in folders:
-        target = new / "skills" / item.name
+        target = new / item.name
         if target.exists():
-            kept.append(item.name)
-            continue
+            if _owner(target) not in FLAT_SCOPES:
+                kept.append(item.name)
+                continue
+            if _tree(item) == _tree(target):
+                shutil.rmtree(target)
+            else:
+                archived.append(_archive(target, project_dir))
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(item), str(target))
-    return kept
+        if _owner(target) in FLAT_SCOPES:
+            (target / MARKER).unlink()
+    return kept, archived
 
 
 def _move_hooks(old: Path, new: Path) -> None:
@@ -83,13 +107,15 @@ def _move_plugin(scope: str, project_dir: Path, apply: bool) -> list[str]:
         return []
     if not apply:
         return [f"{scope} plugin ({old}): old layout; run `meow sync` to move it"]
-    new = scope_plugin_dir(scope, project_dir, project_dir)
-    kept = _move_skills(old, new)
-    _move_hooks(old, new)
+    new = conventional_dir(scope, "skills", project_dir, project_dir)
+    kept, archived = _move_skills(old, new, project_dir)
+    _move_hooks(old, scope_plugin_dir(scope, project_dir, project_dir))
     _drop_manifests(old)
     line = f"{scope} plugin: moved from {old} to {new}"
     if kept:
         line += f"; kept {', '.join(kept)} in {old}: a skill by that name exists"
+    if archived:
+        line += f"; edited copies archived to {', '.join(map(str, archived))}"
     return [line]
 
 
@@ -179,13 +205,17 @@ def _new_path(raw: str, project_dir: Path) -> str | None:
     """The new location for a `[custom].skills` path naming an old folder."""
     text = raw.replace("\\", "/").removeprefix("./").rstrip("/")
     for scope in ("project", "local"):
-        old = legacy_plugin_dir(scope, project_dir) / "skills"
-        if text == old.relative_to(project_dir).as_posix() or (
-            Path(raw).expanduser().is_absolute()
-            and Path(raw).expanduser().resolve() == old.resolve()
-        ):
-            new = scope_plugin_dir(scope, project_dir, project_dir) / "skills"
-            return new.relative_to(project_dir).as_posix()
+        paths = [
+            legacy_plugin_dir(scope, project_dir) / "skills",
+            project_dir / ".claude/skills" / f"meow-{scope}" / "skills",
+        ]
+        for old in paths:
+            if text == old.relative_to(project_dir).as_posix() or (
+                Path(raw).expanduser().is_absolute()
+                and Path(raw).expanduser().resolve() == old.resolve()
+            ):
+                new = conventional_dir(scope, "skills", project_dir, project_dir)
+                return new.relative_to(project_dir).as_posix()
     return None
 
 
@@ -230,4 +260,8 @@ def legacy_layout(project_dir: Path, apply: bool = False) -> list[str]:
     for scope in ("project", "local"):
         found += _move_plugin(scope, project_dir, apply)
         found += _drop_linked(scope, project_dir, apply)
-    return found + _clean_settings(project_dir, apply)
+    from meow.project.custom.native_layout import native_layout
+
+    return (
+        found + _clean_settings(project_dir, apply) + native_layout(project_dir, apply)
+    )

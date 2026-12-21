@@ -67,7 +67,3 @@ Thumbs.db
 !.claude/workflows/
 !.claude/settings.json
 .claude/settings.local.json
-.claude/agents/meow-local/
-.claude/skills/meow-local/
-.claude/skills/meow-project-linked/
-.claude/skills/meow-local-linked/

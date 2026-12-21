@@ -134,12 +134,14 @@ def remove_plugin(home: Path, root: Path) -> None:
             print(f"Kept {name} in {settings}: it points outside {root}.")
     remove_published_skills(home / ".claude" / "skills")
     remove_published_workflows(home / ".claude" / "workflows")
+    remove_published_agents(home / ".claude" / "agents")
     remove_hook_entries(settings)
 
 
 def remove_project_customizations(project: Path) -> None:
     remove_published_skills(project / ".claude" / "skills")
     remove_published_workflows(project / ".claude" / "workflows")
+    remove_published_agents(project / ".claude" / "agents")
     for name in ("settings.json", "settings.local.json"):
         remove_hook_entries(project / ".claude" / name)
 
@@ -184,6 +186,23 @@ def remove_published_workflows(folder: Path) -> None:
         head = path.read_text(encoding="utf-8").splitlines()[:3]
         if any(line.startswith("// meow-managed-workflow: ") for line in head):
             path.unlink()
+
+
+def remove_published_agents(folder: Path) -> None:
+    """Remove marked agent copies, preserving user-authored native definitions."""
+    for path in folder.rglob("*.md"):
+        if path.is_symlink():
+            continue
+        text = path.read_bytes()[:4096].decode("utf-8-sig", errors="replace")
+        header = re.match(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.DOTALL)
+        if header and re.search(
+            r"^meow-managed: (?:project|local|user)\r?$", header[1], re.MULTILINE
+        ):
+            path.unlink()
+    for name in ("meow", "meow-local"):
+        old = folder / name
+        if old.is_dir() and not old.is_symlink() and not any(old.iterdir()):
+            old.rmdir()
 
 
 def _without_meow_hooks(hooks: dict) -> dict:

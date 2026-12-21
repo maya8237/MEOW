@@ -246,14 +246,36 @@ def load_agent(agent_file: Path, source: CustomSource) -> CustomAgent:
     )
 
 
+def _discovered_skill(path, source):
+    try:
+        return _load_skill(path, source)
+    except (ValueError, UnicodeError) as exc:
+        if source.path.name != "skills" or source.path.parent.name != ".claude":
+            raise
+        logger.warning("native_skill_skipped", path=str(path), reason=str(exc))
+        return None
+
+
+def _discovered_agent(path, source):
+    try:
+        return load_agent(path, source)
+    except (ValueError, UnicodeError) as exc:
+        if source.path.name != "agents" or source.path.parent.name != ".claude":
+            raise
+        logger.warning("native_agent_skipped", path=str(path), reason=str(exc))
+        return None
+
+
 def _definitions(source: CustomSource) -> list:
     if source.missing:
         return []
     if source.kind == "skills":
         return [
-            _load_skill(child, source)
+            skill
             for child in sorted(source.path.iterdir())
             if (child / "SKILL.md").is_file()
+            and not (child / ".meow-managed").is_file()
+            and (skill := _discovered_skill(child, source)) is not None
         ]
     if source.kind == "agents":
         files = sorted(
@@ -263,7 +285,11 @@ def _definitions(source: CustomSource) -> list:
             and child.is_file()
             and not is_generated(child)
         )
-        return [load_agent(child, source) for child in files]
+        return [
+            agent
+            for child in files
+            if (agent := _discovered_agent(child, source)) is not None
+        ]
     if source.kind == "workflows":
         from meow.project.custom.workflows import load_workflow
 

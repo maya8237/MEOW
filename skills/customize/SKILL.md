@@ -26,9 +26,9 @@ Ask only for choices the request leaves open; use clear defaults when possible.
 
 | Scope | `agents/`, `workflows/`, `hooks/` in | Skills in | Config |
 |---|---|---|---|
-| Project | `.meow/` | `.claude/skills/meow-project/skills/` | `.meow/config.toml` |
-| Local project | `.meow/local/` | `.claude/skills/meow-local/skills/` | `.meow/config.local.toml` |
-| User | `~/.meow/` | `~/.meow/plugin/skills/` | `~/.meow/config.toml` |
+| Project | `.meow/` | `.claude/skills/` | `.meow/config.toml` |
+| Local project | `.meow/local/` | `.meow/local/skills/` | `.meow/config.local.toml` |
+| User | `~/.meow/` | `~/.claude/skills/` | `~/.meow/config.toml` |
 
 These conventional directories need no `[custom]` entry; skills and hooks also
 need the Claude Code sync below. Higher scopes replace

@@ -329,8 +329,7 @@ def test_create_skill_lands_in_project_plugin_and_registers_it(running, project)
     )
 
     assert status == HTTPStatus.CREATED
-    plugin = project / ".claude" / "skills" / "meow-project"
-    assert Path(body["file"]) == plugin / "skills" / "journal" / "SKILL.md"
+    assert Path(body["file"]) == project / ".claude/skills/journal/SKILL.md"
     # Published natively, so Claude Code picks it up without a restart.
     assert (project / ".claude" / "skills" / "journal" / "SKILL.md").is_file()
     assert not (project / ".claude" / "settings.json").exists()
@@ -346,7 +345,7 @@ def test_create_skill_copies_existing_skill(running, project):
     )
 
     assert status == HTTPStatus.CREATED
-    copied = project / ".claude/skills/meow-project/skills/notes-copy/SKILL.md"
+    copied = project / ".claude/skills/notes-copy/SKILL.md"
     assert copied.read_text(encoding="utf-8").startswith("---\nname: notes-copy\n")
     assert "Body." in copied.read_text(encoding="utf-8")
 
@@ -355,7 +354,7 @@ def test_create_skill_without_any_config_needs_no_custom_table(tmp_path):
     status, _ = _create(tmp_path, "skills", {"name": "fresh", "description": "New."})
 
     assert status == HTTPStatus.CREATED
-    assert (tmp_path / ".claude/skills/meow-project/skills/fresh/SKILL.md").is_file()
+    assert (tmp_path / ".claude/skills/fresh/SKILL.md").is_file()
     assert not (tmp_path / ".meow" / "config.toml").exists()
     assert "fresh" in {item["name"] for item in build_catalog(tmp_path)["skills"]}
 
@@ -423,7 +422,7 @@ def test_create_user_skill_is_published_to_the_user_claude_folder(
     )
 
     assert status == HTTPStatus.CREATED
-    assert (home / "plugin" / "skills" / "shared" / "SKILL.md").is_file()
+    assert not (home / "plugin").exists()
     assert (fake_user / ".claude" / "skills" / "shared" / "SKILL.md").is_file()
 
 

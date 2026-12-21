@@ -29,7 +29,9 @@ def old_layout(project_dir: Path, apply: bool = False) -> list[str]:
     Run it before loading configuration: a config may name an old folder.
     """
     if is_home_dir(project_dir):
-        return []
+        from meow.project.custom.native_layout import native_layout
+
+        return native_layout(project_dir, apply=apply)
     return legacy_layout(project_dir, apply=apply)
 
 

@@ -38,8 +38,8 @@ Whole files resolve by name, highest priority first:
 | Scope | Agent directory | Workflow directory |
 |---|---|---|
 | local | `.meow/local/agents/` | `.meow/local/workflows/` |
-| project | `.meow/agents/` | `.meow/workflows/` |
-| user | `~/.meow/agents/` | `~/.meow/workflows/` |
+| project | `.claude/agents/`, `.meow/agents/` | `.meow/workflows/` |
+| user | `~/.claude/agents/`, `~/.meow/agents/` | `~/.meow/workflows/` |
 | builtin | shipped `project/custom/builtin/agents/` | shipped `project/custom/builtin/workflows/` |
 
 Conventional folders need no config; `[custom]` sources follow [CUSTOM.md](CUSTOM.md) (no
