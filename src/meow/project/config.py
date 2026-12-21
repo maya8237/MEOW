@@ -46,6 +46,7 @@ from meow.project.custom.kits import (
     lock_file,
     parse_kits,
 )
+from meow.project.custom.sources import validate_source_path
 from meow.project.tester_setup import apply_browser_default
 
 __all__ = [
@@ -211,6 +212,25 @@ def _layered(working_dir: Path) -> tuple[dict, list[CustomSource], tuple]:
         custom_sources.extend(found)
         user_config = _merge_config(_merge_config(user_config, kit_config), layer)
     return user_config, custom_sources, picks
+
+
+def definition_dirs(working_dir: Path, kind: str) -> list[Path]:
+    """User-owned definition folders for an explicitly requested migration."""
+    configured = _layered(working_dir)[1]
+    sources = [
+        *configured,
+        *conventional_sources(working_dir, user_config_path().parent),
+    ]
+    owned = [
+        source
+        for source in sources
+        if source.kind == kind and not source.kit and not source.missing
+    ]
+    for source in owned:
+        for path in source.path.iterdir():
+            if path.is_file() and path.suffix in {".toml", ".md", ".js", ".json"}:
+                validate_source_path(path, source)
+    return list(dict.fromkeys(source.path for source in owned))
 
 
 def run_config(working_dir: Path) -> dict:

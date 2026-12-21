@@ -1,9 +1,8 @@
 """Everything that keeps customizations working in Claude Code, in one place.
 
-Skills and hooks are served to Claude Code by each scope's plugin, and agents that
-`standalone.syncs` selects are written as subagents; other agents and workflows are
-read by MEOW on every run and need no registration. Project
-definitions must also stay trackable by git so teammates receive them.
+Skills, selected agents, and JS workflows publish into Claude Code's native
+folders; hooks go into each scope's settings. Definitions stay trackable by
+git so teammates receive them.
 """
 
 import json
@@ -18,6 +17,7 @@ from meow.project.custom.sync import (
     check_skill_registration,
     sync_skill_plugins,
 )
+from meow.project.custom.workflow_sync import workflow_registration
 from meow.project.home import is_home_dir
 
 SESSION_START = "SessionStart"
@@ -43,6 +43,7 @@ def check_registration(custom, project_dir: Path, user_dir: Path) -> list[str]:
         *check_agent_registration(
             custom.catalog, project_dir, user_dir, picks=custom.claude_builtins
         ),
+        *workflow_registration(custom.workflows, project_dir),
         *shared,
     ]
 
@@ -54,6 +55,7 @@ def sync_registration(
     return [
         *sync_skill_plugins(custom.skills, project_dir, user_dir, scopes),
         *sync_hook_plugins(custom.hooks, project_dir, user_dir, scopes),
+        *workflow_registration(custom.workflows, project_dir, scopes, apply=True),
         *sync_agents(
             custom.catalog,
             project_dir,
@@ -127,7 +129,7 @@ def auto_sync_message(
     changed, remaining = auto_sync(custom, project_dir, user_dir, migrated or [])
     lines = []
     if changed:
-        lines += ["MEOW updated your custom skills/hooks/agents:", *changed]
+        lines += ["MEOW updated your custom skills/hooks/agents/workflows:", *changed]
         if any(line.startswith(("project", ".gitignore")) for line in changed):
             lines.append(
                 "Commit the .claude/skills/, .claude/agents/, .claude/settings.json, "

@@ -18,6 +18,7 @@ from pathlib import Path
 from meow.project.claude_settings import _load_settings, _write_settings
 from meow.project.custom.definitions import CustomHook
 from meow.project.custom.hook_files import SDK_EVENTS
+from meow.project.custom.hook_json import NATIVE_EVENTS
 from meow.project.custom.sources import git_ignored, scope_plugin_dir
 from meow.project.custom.sync import CHECK, SHARED, SYNC_SCOPES
 from meow.project.home import is_home_dir
@@ -33,7 +34,7 @@ SDK_AGENT_ENV = "MEOW_SDK_AGENT"
 
 def syncable(hook: CustomHook) -> bool:
     """Whether Claude Code itself can run `hook` (no MEOW role or lifecycle)."""
-    return hook.event in SDK_EVENTS and not (hook.roles or hook.source.roles)
+    return hook.event in NATIVE_EVENTS and not (hook.roles or hook.source.roles)
 
 
 def claude_matcher(matcher: str) -> str:
@@ -47,6 +48,24 @@ def hook_command(hook: CustomHook) -> str:
     Skipped inside MEOW's SDK agents; stdout is discarded so a hook can only
     deny (exit 2, stderr fed back) or inform, never grant a permission.
     """
+    if hook.native_matcher:
+        root = (
+            hook.file.parent.parent
+            if hook.file.parent.name == "hooks"
+            else hook.file.parent
+        )
+        guard = (
+            f'[ -n "${{{SDK_AGENT_ENV}:-}}" ] && exit 0; '
+            if hook.event in SDK_EVENTS
+            else ""
+        )
+        return (
+            guard
+            + 'cd "${CLAUDE_PROJECT_DIR:-.}" || exit 1; '
+            + f"{_MARK}{shlex.quote(hook.name)} MEOW_EVENT={hook.event} MEOW_ROLE= "
+            + f"CLAUDE_PLUGIN_ROOT={shlex.quote(str(root))} "
+            + f"sh -c {shlex.quote(hook.command)}"
+        )
     return (
         f'[ -n "${{{SDK_AGENT_ENV}:-}}" ] && exit 0; '
         'cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0; '
@@ -70,7 +89,12 @@ def hooks_config(hooks: list[CustomHook]) -> dict:
             ]
         }
         if hook.matcher:
-            entry = {"matcher": claude_matcher(hook.matcher), **entry}
+            entry = {
+                "matcher": hook.matcher
+                if hook.native_matcher
+                else claude_matcher(hook.matcher),
+                **entry,
+            }
         events.setdefault(hook.event, []).append(entry)
     return {"description": _DESCRIPTION, "hooks": events}
 

@@ -16,6 +16,7 @@ from meow.infrastructure.user_hooks import (
     BLOCK_EXIT_CODE,
     SDK_AGENT_ENV,
     blocking_message,
+    context_output,
     matching,
     run_hook,
 )
@@ -66,7 +67,7 @@ def hook(working_dir: Path, active_dir: Path, options: HookOptions) -> dict:
     if message:
         print(message, file=sys.stderr)
         raise SystemExit(BLOCK_EXIT_CODE)
-    return {}
+    return context_output(results)
 
 
 def merge_guard_hook(working_dir: Path, active_dir: Path) -> dict:

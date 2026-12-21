@@ -60,7 +60,11 @@ Each published folder holds a `.meow-managed` marker: sync replaces or removes
 only folders it marked, and reports (never overwrites) a skill of yours with
 the same name. Hooks go into the settings file Claude Code reads for the scope:
 `.claude/settings.json`, `.claude/settings.local.json`, `~/.claude/settings.json`;
-other settings and hooks there are kept. Workflows need no registration.
+other settings and hooks there are kept. JS workflows publish to
+`.claude/workflows/NAME.js` (user: `~/.claude/workflows/`); local copies are
+excluded through `.git/info/exclude`. Sync preserves unmarked user workflows.
+Ordinary `.claude/skills/NAME/SKILL.md` folders can be committed alongside MEOW;
+sync leaves them alone and reports name conflicts.
 
 Your own agents (user, project, local) and kit agents sync by default when their
 prompt renders without run values; one that does not is skipped quietly.
@@ -99,7 +103,7 @@ An ejected copy of the agent is what gets synced. Remove the name to remove the 
 
 A synced agent runs in Claude Code, where no run values (`plan_file`, `feedback`,
 `output_file`, ...) exist. If the main prompt prints one, config loading fails
-and names it. Fix it with a `[variants] standalone` prompt, used only for the
+and names it. Fix it with a `standalone` variant, used only for the
 Claude Code copy; MEOW's own runs keep `prompt`. Conditions on unset values are
 false, `{{> fragment}}` is inlined, and `{{active_dir}}` reads "the current
 working directory":
@@ -112,10 +116,27 @@ prompt = "Review {{plan_file}} in {{active_dir}}. {{verdict_format}}"
 standalone = "Review the changes in {{active_dir}} and report concrete defects."
 ```
 
-`meow agents eject NAME --format md` writes the builtin as a Markdown agent
-(frontmatter, prompt as body) that Claude Code also reads; it keeps the
-`ejected_from` drift check. Agents with variants or fragments (`planner`,
-`reviewer`) stay TOML. The default format is TOML.
+`meow agents eject NAME` writes Markdown with YAML frontmatter and the prompt
+as its body. Variants and fragments use trailing `<!-- meow:variant NAME -->`
+and `<!-- meow:fragment NAME -->` sections; synced Claude agents contain only
+the rendered standalone prompt. Ejected copies retain their origin drift check.
+
+TOML definitions still load. Conversion is explicit, preserves instructions,
+and refuses existing destination files:
+
+```bash
+meow agents migrate --check
+meow agents migrate
+meow workflows migrate --check
+meow workflows migrate
+meow hooks migrate --check
+meow hooks migrate
+```
+
+`--check` previews without writing. Migration includes configured and conventional
+folders at all scopes, excluding downloaded kits. Ordinary commands and sync do
+not convert definition files. MEOW configuration remains TOML; Claude settings,
+hook bindings, and MCP connections use their native JSON formats.
 
 `meow sync` does all of this, and refreshes Claude Code's cached MEOW plugin when it
 lags the installed release (also checked at every start). The MEOW plugin runs it as `meow sync --auto`

@@ -133,11 +133,13 @@ def remove_plugin(home: Path, root: Path) -> None:
         for name in kept:
             print(f"Kept {name} in {settings}: it points outside {root}.")
     remove_published_skills(home / ".claude" / "skills")
+    remove_published_workflows(home / ".claude" / "workflows")
     remove_hook_entries(settings)
 
 
 def remove_project_customizations(project: Path) -> None:
     remove_published_skills(project / ".claude" / "skills")
+    remove_published_workflows(project / ".claude" / "workflows")
     for name in ("settings.json", "settings.local.json"):
         remove_hook_entries(project / ".claude" / name)
 
@@ -172,6 +174,16 @@ def remove_published_skills(skills: Path) -> None:
     for folder in skills.iterdir():
         if (folder / ".meow-managed").is_file() and not folder.is_symlink():
             shutil.rmtree(folder)
+
+
+def remove_published_workflows(folder: Path) -> None:
+    """Only generated workflow copies belong to MEOW; native user files stay."""
+    for path in folder.glob("*.js"):
+        if path.is_symlink():
+            continue
+        head = path.read_text(encoding="utf-8").splitlines()[:3]
+        if any(line.startswith("// meow-managed-workflow: ") for line in head):
+            path.unlink()
 
 
 def _without_meow_hooks(hooks: dict) -> dict:
@@ -217,7 +229,10 @@ def remove_project_ignores(project: Path) -> None:
     kept = "".join(
         line
         for line in raw.splitlines(True)
-        if not line.strip().lstrip("!/").startswith((".meow/", ".claude/skills/meow-"))
+        if not line
+        .strip()
+        .lstrip("!/")
+        .startswith((".meow/", ".claude/skills/meow-", ".claude/agents/meow-local/"))
         and line.strip().lstrip("!/") != ".meow"
     )
     if kept != raw:

@@ -481,3 +481,32 @@ def test_old_boundary_is_upgraded_for_hooks_and_claude_skills_plugins(repo):
     ):
         assert _ignored(repo, rel), rel
     assert boundary_ok(repo)
+
+
+def test_native_claude_definitions_can_be_shared_alongside_meow(repo):
+    (repo / ".gitignore").write_text(".claude/\n", encoding="utf-8")
+    repair_boundary(repo)
+    paths = [
+        ".claude/skills/team/SKILL.md",
+        ".claude/skills/team/scripts/run.py",
+        ".claude/agents/team.md",
+        ".claude/commands/team.md",
+        ".claude/rules/team.md",
+        ".claude/workflows/team.js",
+        ".claude/settings.json",
+        ".claude/skills/meow-project/skills/team/SKILL.md",
+    ]
+    for name in paths:
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("shared")
+    subprocess.run(["git", "add", "--", *paths], cwd=repo, check=True)
+    tracked = subprocess.check_output(["git", "ls-files"], cwd=repo, text=True)
+    assert set(tracked.splitlines()) == set(paths)
+    for private in [
+        ".claude/settings.local.json",
+        ".claude/agents/meow-local/team.md",
+        ".claude/skills/meow-local/skills/team/SKILL.md",
+    ]:
+        assert _ignored(repo, private)
+    assert repair_boundary(repo) is False

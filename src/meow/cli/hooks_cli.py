@@ -2,13 +2,20 @@
 
 from pathlib import Path
 
-from meow.project.config import load_config, user_config_path
+from meow.project.config import definition_dirs, load_config, user_config_path
+from meow.project.custom.hook_json import migrate_toml_hooks
 from meow.project.custom.hook_sync import check_hook_registration, sync_hook_plugins
 from meow.project.custom.registration import old_layout
 from meow.project.custom.sync import SYNC_SCOPES
 
 
 def hooks_command(args, project_dir: Path) -> None:
+    if args.hooks_action == "migrate":
+        lines = migrate_toml_hooks(
+            definition_dirs(project_dir, "hooks"), apply=not args.check
+        )
+        print("\n".join(lines) if lines else "No TOML hooks to migrate.")
+        return
     migrated = [] if args.check else old_layout(project_dir, apply=True)
     custom = load_config(project_dir)["customizations"]
     hooks = custom.hooks
@@ -56,3 +63,12 @@ def add_hooks_parser(subparsers):
     actions = parser.add_subparsers(dest="hooks_action", required=True)
     sync = actions.add_parser("sync", help="Register hooks at every scope.")
     add_sync_options(sync)
+    migrate = actions.add_parser(
+        "migrate", help="Convert TOML command hooks to Claude Code JSON."
+    )
+    migrate.add_argument(
+        "--check",
+        action="store_true",
+        help="Preview conversion without changing files.",
+    )
+    migrate.add_argument("--work-dir", "-d", dest="working_dir", default=".")

@@ -14,7 +14,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from meow.infrastructure.worktree import _push_branch
-from meow.native.native_custom import custom, workflow
+from meow.native.native_custom import custom, stage, workflow
 from meow.native.native_hooks import HookOptions, hook
 from meow.native.native_lint import LintOptions, lint
 from meow.native.native_prepare import (
@@ -41,6 +41,7 @@ from meow.project.custom.registration import old_layout
 from meow.project.custom.rendering import effective_models
 from meow.project.custom.sources import unshared_project_dirs
 from meow.project.custom.sync import check_skill_registration
+from meow.project.custom.workflow_sync import workflow_registration
 from meow.project.onboarding import boundary_ok, feature_gaps, is_onboarded
 from meow.project.tester_setup import inferred_tester_lines
 
@@ -61,6 +62,7 @@ __all__ = [
     "push",
     "role_prompt",
     "round_state",
+    "stage",
     "verdict",
     "verify",
     "workflow",
@@ -132,6 +134,9 @@ def verify(
             working_dir,
             user_config_path().parent,
             picks=config["customizations"].claude_builtins,
+        ),
+        "workflow_registration": workflow_registration(
+            config["customizations"].workflows, working_dir
         ),
         "unshared_definitions": unshared_project_dirs(working_dir),
         "old_layout": old_layout(working_dir),

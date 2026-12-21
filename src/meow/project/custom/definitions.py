@@ -13,7 +13,9 @@ from meow.project.custom.agent_files import (
     read_agent_toml,
     read_markdown_settings,
 )
+from meow.project.custom.agent_markdown import split_sections
 from meow.project.custom.hook_files import read_hook_toml
+from meow.project.custom.hook_json import read_hook_json
 from meow.project.custom.sources import (
     AGENT_ROLES,
     SCOPES,
@@ -96,6 +98,7 @@ class CustomHook:
     matcher: str | None = None
     timeout: float = 30.0
     roles: tuple[str, ...] = ()  # empty: the source's roles, else every role
+    native_matcher: bool = False  # Claude JSON matches substrings, TOML whole names
 
     def applies_to(self, role: str) -> bool:
         allowed = self.roles or self.source.roles
@@ -120,7 +123,7 @@ class Customizations:
     sources: tuple[CustomSource, ...] = ()
     workflows: tuple["WorkflowFile", ...] = ()
     hooks: tuple[CustomHook, ...] = ()
-    # (scope, agent name) from each config layer's `[claude].agents`.
+    # Explicit builtin sync selections from each config layer.
     claude_builtins: tuple[tuple[str, str], ...] = ()
 
     def hooks_for(self, event: str, role: str | None = None) -> list[CustomHook]:
@@ -190,13 +193,6 @@ def _load_skill(directory: Path, source: CustomSource) -> CustomSkill:
     return CustomSkill(name, _description(data, skill_file), directory, source)
 
 
-def _load_toml_agent(agent_file: Path, source: CustomSource) -> CustomAgent:
-    name = _name(agent_file.stem, agent_file)
-    return CustomAgent(
-        name=name, file=agent_file, source=source, **read_agent_toml(agent_file)
-    )
-
-
 def load_hook(hook_file: Path, source: CustomSource) -> CustomHook:
     validate_source_path(hook_file, source)
     name = _name(hook_file.stem, hook_file)
@@ -205,13 +201,31 @@ def load_hook(hook_file: Path, source: CustomSource) -> CustomHook:
     )
 
 
+def load_hooks(hook_file: Path, source: CustomSource) -> list[CustomHook]:
+    """A legacy single hook, or a Claude Code JSON file of event matchers."""
+    if hook_file.suffix != ".json":
+        return [load_hook(hook_file, source)]
+    validate_source_path(hook_file, source)
+    _name(hook_file.stem, hook_file)
+    return [
+        CustomHook(file=hook_file, source=source, **data)
+        for data in read_hook_json(hook_file)
+    ]
+
+
 def load_agent(agent_file: Path, source: CustomSource) -> CustomAgent:
     validate_source_path(agent_file, source)
-    if agent_file.suffix == ".toml":
-        return _load_toml_agent(agent_file, source)
+    if agent_file.suffix == ".toml":  # retired format, still read until migrated
+        return CustomAgent(
+            name=_name(agent_file.stem, agent_file),
+            file=agent_file,
+            source=source,
+            **read_agent_toml(agent_file),
+        )
     data, body = frontmatter.parse(agent_file)
     name = _name(data.get("name", agent_file.stem), agent_file)
-    if not body:
+    prompt, variants, fragments = split_sections(body or "", agent_file)
+    if not prompt:
         raise ValueError(f"{agent_file}: the body after the frontmatter is the prompt")
     tools = _names(data["tools"], "tools", agent_file) if "tools" in data else None
     model = data.get("model")
@@ -220,12 +234,14 @@ def load_agent(agent_file: Path, source: CustomSource) -> CustomAgent:
     return CustomAgent(
         name=name,
         description=_description(data, agent_file),
-        prompt=body,
+        prompt=prompt,
         file=agent_file,
         source=source,
         tools=tools,
         model=model if model and model != "inherit" else None,
         skills=_names(data.get("skills", []), "skills", agent_file),
+        variants=variants,
+        fragments=fragments,
         **read_markdown_settings(data, agent_file),
     )
 
@@ -251,20 +267,49 @@ def _definitions(source: CustomSource) -> list:
     if source.kind == "workflows":
         from meow.project.custom.workflows import load_workflow
 
-        load = load_workflow
+        load, suffixes = load_workflow, {".js", ".toml"}  # .toml: retired
     else:
-        load = load_hook
+        load, suffixes = load_hooks, {".json", ".toml"}
     return [
-        load(validate_source_path(path, source), source)
-        for path in sorted(source.path.glob("*.toml"))
-        if path.is_file()
+        item
+        for path in sorted(source.path.iterdir())
+        if path.suffix in suffixes and path.is_file()
+        for item in (
+            load_hooks(path, source)
+            if source.kind == "hooks"
+            else [load(validate_source_path(path, source), source)]
+        )
     ]
+
+
+def _winning_hooks(source, owners, overrides):
+    if source.missing:
+        return []
+    found = []
+    for path in sorted(source.path.iterdir()):
+        if path.suffix not in {".json", ".toml"} or not path.is_file():
+            continue
+        owner = owners.setdefault(path.stem, (source, path))
+        if owner == (source, path):
+            found.extend(load_hooks(path, source))
+        elif owner[0].scope == source.scope and (owner[0].kit is None) == (
+            source.kit is None
+        ):
+            raise ValueError(
+                f"custom hook {path.stem!r} is defined twice in {source.scope} scope"
+            )
+        else:
+            overrides.append(
+                f"hook {path.stem}: {_origin(owner[0])} overrides {_origin(source)}"
+            )
+    return found
 
 
 def _merge(kind: str, sources: list[CustomSource]) -> tuple[list, list[str]]:
     """Apply precedence: higher scopes win; a repeat within one scope errors."""
     chosen: dict[str, CustomSkill | CustomAgent | CustomHook] = {}
     overrides = []
+    hook_files: dict[str, tuple[CustomSource, Path]] = {}
     label = kind.removesuffix("s")
     # Within a scope, the user's own files outrank a kit's.
     ordered = sorted(
@@ -272,7 +317,12 @@ def _merge(kind: str, sources: list[CustomSource]) -> tuple[list, list[str]]:
         key=lambda s: (SCOPES.index(s.scope), s.kit is not None),
     )
     for source in ordered:
-        for item in _definitions(source):
+        items = (
+            _winning_hooks(source, hook_files, overrides)
+            if kind == "hooks"
+            else _definitions(source)
+        )
+        for item in items:
             previous = chosen.get(item.name)
             if previous is None:
                 chosen[item.name] = item
