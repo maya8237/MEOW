@@ -120,6 +120,13 @@ its origin drift check. Template/model/session/delegate semantics are in
 
 ## Migration
 
+Run `meow migrate` once to migrate user definitions, all projects remembered by
+MEOW, and the current MEOW project. It moves old folders, converts supported
+definitions, repairs ignore rules, and syncs Claude registration. Linked worktrees
+resolve to their main checkout. `meow migrate --check` previews without writes.
+Each project gets a result; failures do not stop the others and return nonzero.
+Unregistered projects can be included with `--work-dir /path/to/project`.
+
 Layout migration moves older MEOW wrapper sources into native folders (local
 sources into `.meow/local/`). It never overwrites user definitions. Conflicting
 sources, edited generated skill copies, and leftover metadata are retained under

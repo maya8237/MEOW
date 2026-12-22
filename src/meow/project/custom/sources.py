@@ -10,6 +10,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from meow.project.home import is_home_dir
+
 # Every role whose SDK options go through `Agent.options()`.
 SKILL_ROLES = frozenset({
     "explorer",
@@ -94,6 +96,7 @@ def conventional_sources(project_dir: Path, user_dir: Path) -> list[CustomSource
             project_dir=project_dir if scope == "project" else None,
         )
         for scope in ("local", "project", "user")
+        if scope == "user" or not is_home_dir(project_dir)
         for kind in KINDS
         if conventional_dir(scope, kind, project_dir, user_dir).is_dir()
     ]
@@ -102,6 +105,8 @@ def conventional_sources(project_dir: Path, user_dir: Path) -> list[CustomSource
     if old_user.is_dir():
         found.append(CustomSource("skills", old_user, "user", None))
     for scope, base in (("project", Path(project_dir)), ("user", Path.home())):
+        if scope == "project" and is_home_dir(project_dir):
+            continue
         path = base / ".claude/agents"
         if path.is_dir():
             found.append(

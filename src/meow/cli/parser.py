@@ -10,6 +10,7 @@ from meow.cli.catalog_cli import add_catalog_parsers
 from meow.cli.hooks_cli import add_hooks_parser
 from meow.cli.kits_cli import add_kits_parser
 from meow.cli.mcp_cli import add_mcp_parser
+from meow.cli.migrate_cli import add_migrate_parser
 from meow.cli.onboard_cli import add_onboard_parser
 from meow.cli.schedule_cli import add_schedule_parser
 from meow.cli.skills_cli import add_skills_parser
@@ -32,6 +33,7 @@ _VISIBLE_COMMANDS = (
     "skills",
     "hooks",
     "sync",
+    "migrate",
     "kits",
     "ui",
     "schedule",
@@ -342,6 +344,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:  # ruff: ignore[too-many-sta
     add_skills_parser(subparsers)
     add_hooks_parser(subparsers)
     add_sync_parser(subparsers)
+    add_migrate_parser(subparsers)
     add_kits_parser(subparsers)
     ui_parser = subparsers.add_parser(
         "ui", help="Browse workflows, agents, and skills in a local page."

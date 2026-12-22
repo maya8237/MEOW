@@ -20,6 +20,7 @@ Use `meow COMMAND --help` for flags. Guides: [runs](RUNS.md), [orchestration](OR
 | `meow queue ["request"]` | Add a request, or process pending requests serially |
 | `meow workflows` / `meow agents` / `meow kits` | Inspect, eject, validate, diff, or explicitly migrate TOML definitions (`migrate --check` previews); `kits` installs [git-hosted ones](KITS.md) |
 | `meow skills sync`, `hooks sync`, `sync` `[--scope S] [--check]` | Register custom skills, [hooks](HOOKS.md), agents, and JS workflows with Claude Code; `--check` only reports; the plugin runs `sync --auto` [at startup](CUSTOM.md#claude-code-registration) |
+| `meow migrate [--check]` | [Migrate all remembered projects and user customizations](CUSTOM.md#migration); `--check` previews |
 | `meow ui` | Read-only catalog, session history, and docs |
 | `meow schedule` | Add, list, edit, or cancel a one-shot trigger |
 | `meow onboard` | [Configure a project without prompts](ONBOARDING.md); optional integration/feature flags |
@@ -28,8 +29,6 @@ Use `meow COMMAND --help` for flags. Guides: [runs](RUNS.md), [orchestration](OR
 
 `mw` aliases `meow`. Shortcuts: `r` run, `p` plan, `rv` review, `l` lint (`run --lint-fix`),
 `s` status, `x` cancel, `c` resume, `q` queue, `w` worktree, `i` ipython.
-
-Bare `meow` opens IPython (use `meow run` there; others work via `%meow`/`!meow`).
 
 ## Common options
 
