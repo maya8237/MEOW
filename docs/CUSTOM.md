@@ -1,9 +1,34 @@
 # Custom sources
 
-Definitions reload with configuration; no reinstall is required. Conventional
-agent/workflow directories need no registration; see [scopes](WORKFLOWS.md#resolution-and-editing).
-Install a git repository of definitions with [kits](KITS.md). Use `[custom]`
-only for extra local sources:
+Use Claude Code's native project folders directly:
+
+```text
+.claude/skills/NAME/SKILL.md
+.claude/agents/NAME.md
+```
+
+MEOW discovers both automatically and reads the original files. No wrapper,
+copy, registration, or `meow-*` folder is needed. Existing skills and agents
+remain usable in Claude Code too. Personal definitions use the same folders
+under `~/.claude/`.
+
+Select skills and models in `.meow/config.toml` as usual:
+
+```toml
+[agent_skills]
+default = ["my-skill"]
+reviewer = ["review-checklist"]
+
+[models]
+my_agent = "sonnet"
+```
+
+Workflow steps and agent delegate lists reference agents by name. Hyphens in
+agent names become underscores in model and permission role keys.
+
+## Extra sources and scope
+
+Use `[custom]` for definitions stored elsewhere or for role restrictions:
 
 ```toml
 [custom]
@@ -12,143 +37,116 @@ agents = [{ path = "tools/meow/agents", roles = ["generator"] }]
 workflows = ["tools/meow/workflows"]
 ```
 
-Entries are path strings or tables with `path`. Skills/agents may also set
-`roles`; workflows may not. Workflow selection uses `--workflow` or
-`[workflow].default` (default `"default"`).
+Entries are paths or tables with `path`; skills/agents may also set `roles`.
+Workflows cannot restrict roles. Hooks use the same source mechanism.
 
-## Scope and paths
-
-| Scope | Config | Allowed source paths |
+| Scope | Config | Source path rules |
 |---|---|---|
-| Local project | `.meow/config.local.toml` | Project-relative, absolute, or `~/...` |
-| Project | `.meow/config.toml` | Repository-relative, inside the repo, not git-ignored |
+| Local | `.meow/config.local.toml` | Project-relative, absolute, or `~/...` |
+| Project | `.meow/config.toml` | Repository-relative, inside the repo, not ignored |
 | User | `~/.meow/config.toml` | Absolute, `~/...`, or relative to `~/.meow` |
 
-Project sources resolve from the launch checkout even when execution uses a
-worktree from another branch. Escaping/ignored project paths are rejected;
-declare personal paths locally instead. Missing user directories log
-`custom_source_missing` and appear in `native custom.skipped`; missing project
-or local directories fail.
+Whole-file precedence is local > project > user > builtin. Same-scope duplicate
+names fail; configured entries override discovery of the same folder so their
+roles apply. Project sources come from the launch checkout, including when a
+run uses a task worktree. Escaping or ignored project paths fail validation.
+Missing user folders are reported and skipped; missing project/local folders fail.
 
-Whole-file precedence is local > project > user > builtin; duplicate names
-within one scope fail. `meow native custom` reports overrides.
+MEOW-specific templates and existing definitions in `.meow/agents/`,
+`.meow/workflows/`, `.meow/hooks/`, and the corresponding user folders remain
+supported. Private definitions can live in `.meow/local/`. Older user skill
+sources under `~/.meow/plugin/skills/` still load for compatibility.
 
-## Skills and agents
+## Claude Code registration
 
-A skills source contains `<name>/SKILL.md`. Frontmatter requires `name`
-matching its directory (lowercase letters/digits/hyphens) and `description`;
-supporting files are retained. No `roles` means every role. Supported roles:
-`explorer`, `planner`, `generator`, `reviewer`, `tester`, `review_fixer`,
-`lint_fixer`, `docs_updater`, `issue_fetcher`, `gitlab_fetcher`, `github_fetcher`.
-CLI serves these as a generated `meow-custom:<name>` plugin, alongside installed
-and resolved built-in skills.
+Native project/user skills and agents are used in place. `meow sync` publishes
+only definitions that need a Claude-readable copy, such as local definitions,
+kit definitions, and extra configured sources:
 
-### Claude Code registration
-
-Write skills in the scope's folder; `meow sync` publishes each one as
-`<name>/` beside your own skills, where Claude Code watches for changes, so it
-works as `/NAME` without a restart (`/reload-plugins` rescans if needed):
-
-| Scope | Write skills in | Published to |
-|---|---|---|
-| Project | `.claude/skills/meow-project/skills/` | `.claude/skills/NAME/` (commit it) |
-| Local | `.claude/skills/meow-local/skills/` | `.claude/skills/NAME/` (excluded via `.git/info/exclude`) |
-| User | `~/.meow/plugin/skills/` | `~/.claude/skills/NAME/` |
-
-Skills from other `[custom].skills` directories are published the same way.
-Each published folder holds a `.meow-managed` marker: sync replaces or removes
-only folders it marked, and reports (never overwrites) a skill of yours with
-the same name. Hooks go into the settings file Claude Code reads for the scope:
-`.claude/settings.json`, `.claude/settings.local.json`, `~/.claude/settings.json`;
-other settings and hooks there are kept. Workflows need no registration.
-
-Your own agents (user, project, local) and kit agents sync by default when their
-prompt renders without run values; one that does not is skipped quietly.
-`claude_agent = false` (`meow-claude-agent: false` in Markdown) opts out and
-`true` forces it (an error if the prompt needs run values). Builtins and ejected
-copies of one sync only when `[claude] agents` lists them or they set `true`; see
-[agents](WORKFLOWS.md#agents). Each becomes a Claude Code subagent from its standalone prompt, carrying only `name`,
-`description`, `tools`, `model`, and `skills`, plus a `meow-managed` marker:
-
-| Scope | Written to |
+| Kind | Published location |
 |---|---|
-| Project | `.claude/agents/meow/NAME.md` (commit it) |
-| Local | `.claude/agents/meow-local/NAME.md` (excluded via `.git/info/exclude`) |
-| User | `~/.claude/agents/meow/NAME.md` |
+| Skill | `.claude/skills/NAME/` |
+| Agent | `.claude/agents/NAME.md` |
+| JS workflow | `.claude/workflows/NAME.js` |
+| Hook bindings | `.claude/settings.json` or `.claude/settings.local.json` |
 
-Edit the source, not the copy: sync replaces it. Sync never overwrites a file
-without the marker, and skips an agent whose `name` one of your own agents under
-`.claude/agents/` already uses. Custom skill names lose the `meow-custom:` prefix.
-Use it as `@agent-NAME`, by asking for it, or `claude --agent NAME`.
-Run `/reload-plugins` after the first sync creates `.claude/agents/`; no restart is needed.
-MEOW's own runs never delegate to synced copies (each is denied by name).
+User-scope copies go under `~/.claude/`; hooks use `~/.claude/settings.json`.
+Project copies are shared; local copies are excluded through `.git/info/exclude`.
+Skills carry a `.meow-managed` marker; agents carry `meow-managed` frontmatter;
+workflows carry an ownership comment. Sync replaces/removes only its own copies
+and reports collisions with user-authored files. Tracked project skill and agent
+copies are preserved when local overrides share their names; local definitions
+remain available to MEOW. Other settings and hooks stay.
 
-Builtin agents sync only when a config file lists them. The copy goes to that
-file's scope (project, local, or user config):
+The plugin runs `meow sync --auto` at startup and after relevant edits. Running
+sessions discover native definitions; `/reload-plugins` rescans if needed.
+Sync also repairs ignore rules for shared definitions and private local copies.
+No `meow-project`, `meow-local`, `meow-*-linked`, or agent `meow/` wrapper is
+created under `.claude/`.
 
-```toml
-[claude]
-agents = ["reviewer"]   # also explorer (overlaps native Explore), lint-fixer, review-fixer; others need a standalone variant
+### Agent publishing
+
+An original agent already in `.claude/agents/` is never rewritten or copied.
+Agents from other sources publish when their prompt renders without run values;
+`meow-claude-agent: false` opts out and `true` forces it, failing validation if
+standalone rendering is impossible. Builtins and ejected builtin copies require
+explicit opt-in (`[claude] agents` or `meow-claude-agent: true`). Kit agents also
+need declared tools and the normal approval checks ([kits](KITS.md)).
+
+A generated agent contains only its rendered standalone prompt and allowlisted
+name, description, tools, model, skills, and ownership metadata. MEOW's runs deny
+these generated copies as delegates; the resolved agent definitions remain
+available through MEOW's own tool and permission checks.
+
+A standalone variant handles prompts that need `plan_file`, `feedback`, or other
+run values. Only the Claude copy uses that variant:
+
+```markdown
+---
+name: change-review
+description: Reviews changes.
+meow-claude-agent: true
+meow-claude-tools: Read, Grep, Glob
+---
+Review {{plan_file}} in {{active_dir}}. {{verdict_format}}
+
+<!-- meow:variant standalone -->
+Review the current changes and report concrete defects.
 ```
 
-A name that is unknown, or whose prompt needs run values, fails config loading.
-An ejected copy of the agent is what gets synced. Remove the name to remove the copy.
-`claude_tools` gives the copy its own tools (the reviewer's has no `Write`).
+`meow agents eject NAME` writes a Markdown template with variants/fragments and
+its origin drift check. Template/model/session/delegate semantics are in
+[WORKFLOWS.md](WORKFLOWS.md#agents).
 
-### Standalone prompt
+## Migration
 
-A synced agent runs in Claude Code, where no run values (`plan_file`, `feedback`,
-`output_file`, ...) exist. If the main prompt prints one, config loading fails
-and names it. Fix it with a `[variants] standalone` prompt, used only for the
-Claude Code copy; MEOW's own runs keep `prompt`. Conditions on unset values are
-false, `{{> fragment}}` is inlined, and `{{active_dir}}` reads "the current
-working directory":
+Run `meow migrate` once to migrate user definitions, all projects remembered by
+MEOW, and the current MEOW project. It moves old folders, converts supported
+definitions, repairs ignore rules, and syncs Claude registration. Linked worktrees
+resolve to their main checkout. `meow migrate --check` previews without writes.
+Each project gets a result; failures do not stop the others and return nonzero.
+Unregistered projects can be included with `--work-dir /path/to/project`.
 
-```toml
-claude_agent = true
-claude_tools = ["Read", "Grep", "Glob"]
-prompt = "Review {{plan_file}} in {{active_dir}}. {{verdict_format}}"
-[variants]
-standalone = "Review the changes in {{active_dir}} and report concrete defects."
+Layout migration moves older MEOW wrapper sources into native folders (local
+sources into `.meow/local/`). It never overwrites user definitions. Conflicting
+sources, edited generated skill copies, and leftover metadata are retained under
+`.meow/migrations/`; generated agent copies are flattened, while unmarked files
+are preserved. Old directory
+marketplaces and user plugin-directory settings are removed. Review and commit
+shared source moves. Sync does not recreate the retired wrappers.
+
+Definition format conversion remains explicit and preserves instructions:
+
+```bash
+meow agents migrate --check
+meow agents migrate
+meow workflows migrate --check
+meow workflows migrate
+meow hooks migrate --check
+meow hooks migrate
 ```
 
-`meow agents eject NAME --format md` writes the builtin as a Markdown agent
-(frontmatter, prompt as body) that Claude Code also reads; it keeps the
-`ejected_from` drift check. Agents with variants or fragments (`planner`,
-`reviewer`) stay TOML. The default format is TOML.
-
-`meow sync` does all of this, and refreshes Claude Code's cached MEOW plugin when it
-lags the installed release (also checked at every start). The MEOW plugin runs it as `meow sync --auto`
-when Claude Code starts and right after Claude edits a `.meow/`, `SKILL.md`, or
-`.toml` file; it also restores MEOW's `.gitignore` rules in an onboarded project
-and reports what it cannot fix. Plain `meow sync` and every `meow` command do
-the same once `meow-local`/`-linked` folders exist, untrack any already
-committed, and delivery never stages them or any local skill copy (`.meow-managed` = `local`). Commit project changes.
-`meow native verify` reports `skill_registration`, `hook_registration`,
-`agent_registration`,
-`unshared_definitions` (project folders git ignores), and `old_layout`.
-Updating MEOW migrates older installs on the next start: skills and hooks move
-to these locations, and the user plugin-directory entry in
-`~/.claude/settings.json` is removed.
-
-Earlier versions used `.meow/plugin/`, `.meow/local/plugin/`, and `meow-*`
-directory marketplaces, which clashed across checkouts ("Marketplace file not
-found"). Any MEOW command, `meow sync`, or the startup sync migrates them: it
-moves the plugins, rewrites `[custom].skills` entries naming the old folders,
-and removes the old marketplaces from `.claude/settings*.json`. If Claude Code
-still lists one, run `claude plugin marketplace remove NAME` once.
-
-Agent TOML fields, model/session semantics, delegates, and Claude Code imports
-are defined in [WORKFLOWS.md](WORKFLOWS.md#agents).
-Configured agent sources retain planner/generator delegate compatibility,
-or their configured roles; conventional definitions run only when named.
-
-Tools remain subject to role permissions. Delegates are additionally capped to
-the parent and exclude `Agent`; dropped tools log `custom_agent_tools_dropped`.
-Prompts/skills grant no shell/network/MCP access. Discovered agent names are
-valid permission roles; unknown names fail config validation.
-
-Inspect with `meow agents show NAME`, `meow workflows validate`, or
-`meow native custom --role ROLE`; `meow native verify` validates configuration.
-Ejection/drift handling lives in [WORKFLOWS.md](WORKFLOWS.md#resolution-and-editing);
-`/meow:customize` guides edits.
+`--check` previews. Conversion includes owned configured/conventional folders,
+excludes downloaded kits, and refuses existing destination files. TOML definitions
+still load; ordinary commands do not convert their formats. MEOW configuration
+stays TOML; Claude settings and hook bindings use JSON.

@@ -177,10 +177,12 @@ jobs:
           echo "WHEEL_SHA256=$sha" >> "$GITHUB_ENV"
       - name: Publish the GitHub release notes
         run: |
+          flags=()
+          [[ "$TAG" == *b* ]] && flags+=(--prerelease)
           if ! gh release view "$TAG" > /dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --generate-notes --title "MEOW $TAG"
+            gh release create "$TAG" --verify-tag --generate-notes --title "MEOW $TAG" "${flags[@]}"
           fi
-          gh release edit "$TAG" --draft=false
+          gh release edit "$TAG" --draft=false "${flags[@]}"
       - name: Record the release on main
         # Betas never stamp announcements or move the versions on main.
         if: ${{ !contains(env.TAG, 'b') }}

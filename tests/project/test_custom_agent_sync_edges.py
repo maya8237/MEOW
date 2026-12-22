@@ -50,7 +50,7 @@ def sync(root, home):
 
 
 def copy(root, name="scout", folder="meow"):
-    return root / ".claude" / "agents" / folder / f"{name}.md"
+    return root / ".claude" / "agents" / f"{name}.md"
 
 
 def scout(root, text=None, newline=None):
@@ -209,7 +209,7 @@ def test_listing_the_same_builtin_in_two_configs_syncs_both_scopes(project, home
     sync(project, home)
 
     assert copy(project, "explorer").is_file()
-    assert (home / ".claude" / "agents" / "meow" / "explorer.md").is_file()
+    assert (home / ".claude" / "agents" / "explorer.md").is_file()
 
 
 def test_config_error_names_the_scope_of_the_layer(project, home):

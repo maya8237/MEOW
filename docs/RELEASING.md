@@ -1,7 +1,8 @@
 # Releasing MEOW
 
 Commit and push the changes to `main`, then create and push a tag: `X.Y.Z` for
-a stable release or `X.Y.ZbN` for a beta.
+a stable release or `X.Y.ZbN` for a beta. To test an unmerged branch, tag its
+commit with a beta version; the same gates publish it without changing `main`.
 
 ```bash
 git tag 0.1.6      # stable

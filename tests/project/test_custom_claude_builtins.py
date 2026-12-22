@@ -52,7 +52,7 @@ def test_listed_builtin_is_written_to_the_scope_of_its_config(project, home):
     picks(project, ["explorer"])
 
     sync(project, home)
-    target = project / ".claude" / "agents" / "meow" / "explorer.md"
+    target = project / ".claude" / "agents" / "explorer.md"
     data, body = frontmatter.parse(target)
 
     assert data["name"] == "explorer"
@@ -69,10 +69,13 @@ def test_local_config_writes_the_local_folder(project, home):
 
     sync(project, home)
 
-    assert (project / ".claude/agents/meow-local/explorer.md").is_file()
-    assert not (project / ".claude/agents/meow/explorer.md").exists()
+    assert (project / ".claude/agents/explorer.md").is_file()
+    assert (
+        frontmatter.parse(project / ".claude/agents/explorer.md")[0]["meow-managed"]
+        == "local"
+    )
     exclude = (project / ".git/info/exclude").read_text(encoding="utf-8")
-    assert "/.claude/agents/meow-local/" in exclude
+    assert "/.claude/agents/explorer.md" in exclude
 
 
 def test_user_config_writes_the_users_folder(project, home):
@@ -80,8 +83,8 @@ def test_user_config_writes_the_users_folder(project, home):
 
     sync(project, home)
 
-    assert (home / ".claude/agents/meow/explorer.md").is_file()
-    assert not (project / ".claude/agents/meow/explorer.md").exists()
+    assert (home / ".claude/agents/explorer.md").is_file()
+    assert not (project / ".claude/agents/explorer.md").exists()
 
 
 def test_nothing_is_synced_unless_listed(project, home):
@@ -98,7 +101,7 @@ def test_unlisting_removes_the_copy(project, home):
 
     sync(project, home)
 
-    assert not (project / ".claude/agents/meow/explorer.md").exists()
+    assert not (project / ".claude/agents/explorer.md").exists()
 
 
 def test_check_reports_a_listed_builtin_that_is_not_synced(project, home):
@@ -149,7 +152,7 @@ def test_an_ejected_override_is_what_gets_synced(project, home):
     picks(project, ["explorer"])
 
     sync(project, home)
-    data, body = frontmatter.parse(project / ".claude/agents/meow/explorer.md")
+    data, body = frontmatter.parse(project / ".claude/agents/explorer.md")
 
     assert data["description"] == "My scout."
     assert body == "Look around the current working directory."
@@ -159,9 +162,7 @@ def test_reviewer_can_be_listed_and_is_written_for_claude_code(project, home):
     picks(project, ["reviewer"])
 
     sync(project, home)
-    data, body = frontmatter.parse(
-        project / ".claude" / "agents" / "meow" / "reviewer.md"
-    )
+    data, body = frontmatter.parse(project / ".claude" / "agents" / "reviewer.md")
 
     assert data["name"] == "reviewer"
     assert "git diff" in body and "Sprint Contract" not in body
@@ -173,7 +174,7 @@ def test_synced_reviewer_cannot_write_but_the_run_reviewer_can(project, home):
     picks(project, ["reviewer"])
 
     sync(project, home)
-    data, _ = frontmatter.parse(project / ".claude" / "agents" / "meow" / "reviewer.md")
+    data, _ = frontmatter.parse(project / ".claude" / "agents" / "reviewer.md")
 
     assert data["tools"] == "Read, Grep, Glob, Bash"
     assert "Write" in builtin_agent("reviewer").tools

@@ -26,9 +26,9 @@ Ask only for choices the request leaves open; use clear defaults when possible.
 
 | Scope | `agents/`, `workflows/`, `hooks/` in | Skills in | Config |
 |---|---|---|---|
-| Project | `.meow/` | `.claude/skills/meow-project/skills/` | `.meow/config.toml` |
-| Local project | `.meow/local/` | `.claude/skills/meow-local/skills/` | `.meow/config.local.toml` |
-| User | `~/.meow/` | `~/.meow/plugin/skills/` | `~/.meow/config.toml` |
+| Project | `.meow/` | `.claude/skills/` | `.meow/config.toml` |
+| Local project | `.meow/local/` | `.meow/local/skills/` | `.meow/config.local.toml` |
+| User | `~/.meow/` | `~/.claude/skills/` | `~/.meow/config.toml` |
 
 These conventional directories need no `[custom]` entry; skills and hooks also
 need the Claude Code sync below. Higher scopes replace
@@ -55,43 +55,40 @@ the new file will create. Update drift is reported by `show` and workflow
 
 ## 3. Write the definition
 
-**Agent:** `<name>.toml`, with lowercase letters/digits separated by single
-hyphens (at most 64 characters). `description` and `prompt` are required.
+**Agent:** `<name>.md` (Claude Code Markdown), with lowercase letters/digits
+separated by single hyphens (at most 64 characters). `description` and the body
+(the prompt) are required.
 
-```toml
-description = "Check migrations for locking and rollback safety"
-model = "inherit"
-tools = ["Read", "Grep", "Glob", "Write"]
-skills = []
-agents = []
-session = "one-shot"
-lint_on_edit = false
-prompt = '''
+```markdown
+---
+name: migration-check
+description: Check migrations for locking and rollback safety
+tools: Read, Grep, Glob, Write
+---
 Review migrations in {{active_dir}}. {{feedback}}
 Write the verdict to {{output_file}}.
 {{verdict_format}}
-'''
 ```
 
-Use `session = "persistent"` to retain a role session within a workflow loop.
-Optional `[variants]` and `[fragments]` keep alternate prompts and reusable
-text. Templates support variables, fragments, and conditional blocks; unknown
+Use `meow-session: persistent` to retain a role session within a workflow loop.
+Trailing `<!-- meow:variant NAME -->` and `<!-- meow:fragment NAME -->`
+sections keep alternate prompts and reusable text. Templates support variables, fragments, and conditional blocks; unknown
 values fail before an agent starts. A missing dotted key is empty. Explicit
 `[models].role` wins over the agent model; hyphens map to underscores in role
-config. `explorer` is customizable. Markdown agents (`.md`, Claude Code format)
-work too, but TOML is preferred: variants and fragments need it.
+config. `explorer` is customizable. TOML agents remain readable; convert only
+when requested with `meow agents migrate` (`--check` previews).
 
 Agents you write (user, project, local) and kit agents become Claude Code
 subagents by default when their prompt renders without run values; run `meow sync`.
-Set `claude_agent = false` to keep one MEOW-only, or `true` to force it (add a
-`[variants] standalone` prompt if it needs run values). `claude_tools` sets that
-copy's tools. Project copies are committed. Builtins and ejected copies of one
-sync only when listed in `[claude] agents = [...]` (suggest `reviewer`; `explorer`
-overlaps Claude's `Explore`). Kit agents must declare `tools`. Details: `docs/CUSTOM.md`.
+Set `meow-claude-agent: false` to keep one MEOW-only, or `true` to force it (add
+a `standalone` variant if it needs run values). `meow-claude-tools` sets that
+copy's tools. Project copies are committed. Builtins and ejected copies sync
+only with explicit `[claude] agents` or `true`. Kit agents must declare `tools`.
+Details: `docs/CUSTOM.md`.
 
 The standalone prompt: a synced agent runs in Claude Code with no run values
 (`plan_file`, `feedback`, `output_file`, ...), so a prompt printing one fails
-config loading. Add `[variants]` with `standalone = "..."` for that copy only;
+config loading. Add a `<!-- meow:variant standalone -->` section for that copy only;
 `prompt` still serves MEOW's runs. Example and rules: `docs/CUSTOM.md`.
 
 An agent's `agents` list names explicit delegates. Each delegate's tools are
@@ -100,21 +97,23 @@ capped to its parent and exclude `Agent`. Agents registered through
 optional `roles`. Conventional definitions are used when explicitly named.
 Resolved tools remain subject to `[permissions]`; prompts never bypass policy.
 
-**Hook:** `<name>.toml` under `hooks/` with `description`, `event`, `command`
-(optional `matcher`, `timeout`, `roles`). Exit 2 denies or feeds back; hooks never
-grant permissions. Events and `meow native hook` are covered in the Hooks guide in
-`meow ui` or the [online docs](https://maya8237.github.io/MEOW/).
+**Hook:** `<name>.json` under `hooks/`, with Claude Code event/matcher/handler
+groups. MEOW executes synchronous `command` handlers; prompt/agent hooks in
+Claude settings are preserved. Role-limited and lifecycle hooks remain TOML.
+See `docs/HOOKS.md`. Convert only on request with `meow hooks migrate`
+(`--check` previews). Sync never converts definitions.
 
-**Workflow:** `<name>.toml`, with `description` and a `steps` list. Choose from
-`uses = "builtin.name"`, `agent`, `gate`, `loop`, `parallel`, and `call`.
+**Workflow:** `<name>.js`, a Claude Code workflow script. Start from a copy
+(`meow workflows eject default`, or the UI) and edit only `meta` (name,
+description) and the JSON `steps` between `/*meow:workflow*/` and `/*meow:end*/`;
+the runtime below them is generated. Steps use `uses` ("builtin.NAME"), `agent`,
+`gate`, `loop`, `parallel`, and `call`:
 
-```toml
-description = "Review migrations and run configured checks"
-[[steps]]
-id = "migrations"
-gate = "migration-checker"
-[[steps]]
-uses = "builtin.checks"
+```js
+const MEOW = /*meow:workflow*/ {"steps": [
+  {"id": "migrations", "gate": "migration-checker"},
+  {"uses": "builtin.checks"}
+]} /*meow:end*/
 ```
 
 Blocking loops require a gate or `builtin.review`. Parallel branches must use
@@ -131,6 +130,8 @@ frontmatter `name` matching its directory and `description` explaining when it
 applies. Supporting files may sit beside it. Use
 `[custom].skills` only for an existing directory elsewhere or to limit `roles`.
 Definition `skills` and `[agent_skills]` can also name installed skills.
+Ordinary `.claude/skills/NAME/SKILL.md` folders can coexist and be committed;
+sync only owns folders carrying its `.meow-managed` marker.
 
 Register extra directories with `[custom]` using the configuration example in the
 Integrations guide in `meow ui` or the [online docs](https://maya8237.github.io/MEOW/).
@@ -178,7 +179,7 @@ chosen scope's path rules when moving definitions.
 ## Changing MEOW source
 
 Editable shipped role prose lives in
-`src/meow/project/custom/builtin/agents/*.toml`, shipped workflows beside them
+`src/meow/project/custom/builtin/agents/*.md`, shipped workflows beside them
 under `builtin/workflows/`. `project/prompts.py` owns computed context and gate
 contracts. Engine and permission changes belong in their owning packages.
 Update the CLI/native documentation together when changing shared behavior.

@@ -1,7 +1,10 @@
 # Workflows and agent definitions
 
-A run executes a named TOML workflow; MEOW keeps preparation, worktree/setup,
-onboarding, plan ownership, and terminal-state policy.
+A run executes a named workflow, `<name>.js`, which is also a Claude Code
+workflow: `meow run` executes its steps with MEOW's engine, and in Claude Code its
+runtime runs them through `meow native` helpers (`/meow:default` ships; args
+`noWorktree`, `plan`, `stopAfterPlan`, `inputs`; tester CLI-only; task graphs
+sequential). MEOW keeps preparation, worktree, plan ownership, and terminal policy.
 
 ```bash
 meow run "Add a dark mode toggle" --name dark-mode --workflow quick
@@ -16,22 +19,17 @@ meow run "Audit the API" --workflow review-and-fix --no-worktree --input topic=A
   `--test` works without a plan, using the request as its basis.
 - `test-fix`: ≤4 rounds of fix → verify → tester → review on existing code; no delivery.
 
-Plan reviewers/testers also get the original request (even on resume) and verify
-each criterion by observed behavior; ejected copies need equivalent prose.
-
 `plan-check` (skipped for given plans/resume) gates the plan with read-only
 `plan-checker`: FAIL only for lost requirements, untestable criteria, or graph
 overlap/prose verification. Round 2 revises it (planner `revise`); a stop names
 `<plan-stem>.plan-checker.stage.md` before any code exists.
 
-Invalid task graphs get one `task_graph_repair` attempt, else run sequentially
-(reason journaled). `max_parallel_tasks` (default 2) bounds task worktrees.
-
+Invalid task graphs get one repair attempt, else run sequentially (journaled).
+`max_parallel_tasks` (default 2) bounds task worktrees.
 `--workflow NAME` overrides `[workflow].default` (otherwise `"default"`).
 Repeated `--input name=value` supplies identifier-keyed strings (values may contain
 `=` or be empty; last wins), persisted with journal redaction. Workflow flags support
 Jira/background runs but reject lint-fix.
-See [verification](VERIFICATION.md) for `auto_test`, `short_plan`, and test selection.
 
 ## Resolution and editing
 
@@ -40,60 +38,55 @@ Whole files resolve by name, highest priority first:
 | Scope | Agent directory | Workflow directory |
 |---|---|---|
 | local | `.meow/local/agents/` | `.meow/local/workflows/` |
-| project | `.meow/agents/` | `.meow/workflows/` |
-| user | `~/.meow/agents/` | `~/.meow/workflows/` |
+| project | `.claude/agents/`, `.meow/agents/` | `.meow/workflows/` |
+| user | `~/.claude/agents/`, `~/.meow/agents/` | `~/.meow/workflows/` |
 | builtin | shipped `project/custom/builtin/agents/` | shipped `project/custom/builtin/workflows/` |
 
-Conventional folders need no config; extra `[custom]` sources follow [CUSTOM.md](CUSTOM.md)
-(workflow sources cannot restrict roles). Same-scope duplicates fail; overrides are
-reported; task worktrees use the run's config root.
+Conventional folders need no config; `[custom]` sources follow [CUSTOM.md](CUSTOM.md) (no
+workflow `roles`). Same-scope duplicates fail; overrides are reported.
 
-`meow agents` supports list/show/eject/diff; `meow workflows` supports
-list/show/validate/eject. All accept `--work-dir PATH`. Eject copies the shipped
-definition even when another scope overrides it (project scope by default;
-local/user accepted) and refuses overwrite. Copies record
-`ejected_from = "builtin:name@<sha256>"`; run startup and show/validate warn when
-that origin changes or disappears, with paths for inspecting the copy. Workflow
-diagnostics include called workflows and agents, and flag ejected agents the
-selected workflow does not use; conditional steps, delegates, task workers, and
-delivery fixers count as possible uses. Valid copies continue across upgrades;
-missing references fail before agents start. Handwritten ones never warn.
+`meow agents` supports list/show/eject/diff/migrate; `meow workflows`
+list/show/validate/eject/migrate, all with `--work-dir PATH`. Eject copies the shipped
+definition (project scope by default; local/user accepted), never overwrites, and
+records `ejected_from` "builtin:name@<sha256>"; startup and show/validate warn when that
+origin changes or disappears, also for called workflows and agents, and flag ejected
+agents the workflow cannot use. Missing references fail before agents start.
 
 ## Agents
 
-Create `<name>.toml`: lowercase letters/digits and single hyphens, at most 64
-characters; optional `name` must match. `description` and `prompt` are required.
+Agents are Claude Code Markdown, `<name>.md` (lowercase letters/digits, single
+hyphens, at most 64 characters; a frontmatter `name` must match). `description`
+and the body (the prompt) are required. Trailing sections run to the next marker:
 
-```toml
-description = "Review API authorization"
-model = "inherit"
-tools = ["Read", "Grep", "Glob", "Write"]
-skills = []  # also agents = [] (delegates)
-session = "one-shot"
-lint_on_edit = false
-prompt = '''
-Review {{inputs.topic}} in {{active_dir}}.
-Write findings to {{output_file}}.
-{{verdict_format}}
-'''
+```markdown
+---
+name: api-auth
+description: Review API authorization
+tools: Read, Grep, Glob, Write
+---
+Review {{inputs.topic}} in {{active_dir}}; write findings to {{output_file}}.
+{{> rules}} {{verdict_format}}
+
+<!-- meow:fragment rules -->
+Cite file:line for every finding.
+<!-- meow:variant quick -->
+Skim {{active_dir}} for missing authorization checks.
 ```
 
-Hyphens map to underscores for roles. Model order: `[models].role`, agent, role/reviewer
-fallback; `inherit` supplies none (explorer uses haiku). Skills combine with discovered ones.
+Frontmatter also takes `model`, `skills`, and `meow-agents|session|lint-on-edit|
+claude-agent|claude-tools|ejected-from` (unknown `meow-*` errors). Hyphens map to
+underscores for roles. Model order: `[models].role`, agent, role/reviewer fallback;
+`inherit` supplies none (explorer uses haiku). Skills combine with discovered ones.
+`meow-session: persistent` keeps a role session through a loop, rendering current
+values each turn. `meow-lint-on-edit` enables post-edit lint. `meow-claude-agent`:
+unset syncs your own and kit agents that render standalone (builtins and ejected
+copies require `[claude] agents` or an explicit `true`); `false` opts out; `true` forces it, failing config load on
+run values. Variant `standalone` replaces that copy's prompt; `meow-claude-tools` its tools.
 
-`session = "persistent"` keeps a role session through a loop, rendering current
-values each turn; elsewhere invocations own sessions. `lint_on_edit` enables
-post-edit lint; `[variants]` select alternate prompts; `[fragments]` is reusable text.
-`claude_agent`: unset syncs your own and kit agents that render standalone (not
-builtins or ejected copies); `false` opts out; `true` forces it, failing config load
-on run values. `[variants] standalone` replaces the prompt; `claude_tools` the tools.
-
-Named `agents` delegates are capped to parent tools and exclude Agent. Configured agents keep
-planner/generator (or explicit role) compatibility; conventional ones run only when named.
-
-Markdown agents (`<name>.md`): the body is the prompt; frontmatter sets `description`, `tools`,
-`model`, `skills`, `meow-agents|session|lint-on-edit|claude-agent|claude-tools|ejected-from` (unknown
-`meow-*` errors); variants and fragments need TOML.
+Named `meow-agents` delegates are capped to parent tools and exclude Agent. Configured
+agents keep planner/generator (or explicit role) compatibility; conventional ones run
+only when named. TOML agents still load; convert explicitly with
+`meow agents migrate` (`--check` previews).
 
 ## Templates and expressions
 
@@ -145,18 +138,24 @@ the run limit and stop early on a stall ([runs](RUNS.md#verification-and-deliver
 Calls preserve condition/timeout as resolved sequence groups; cycles or
 duplicate expanded IDs fail.
 
-```toml
-description = "Review API security, then check"
-[[steps]]
-id = "security-rounds"
-max_rounds = 3
-loop = [
-  { id = "fix", uses = "builtin.generate", when = "round > 1" },
-  { id = "security", gate = "security-reviewer", task = "Review {{inputs.topic}}. {{feedback}}" },
-]
-[[steps]]
-uses = "builtin.checks"
+```js
+export const meta = {"name": "security", "description": "Review API security, then check"}
+
+const MEOW = /*meow:workflow*/ {"steps": [
+  {"id": "security-rounds", "max_rounds": 3, "loop": [
+    {"id": "fix", "uses": "builtin.generate", "when": "round > 1"},
+    {"id": "security", "gate": "security-reviewer", "task": "Review {{inputs.topic}}. {{feedback}}"}
+  ]},
+  {"uses": "builtin.checks"}
+]} /*meow:end*/
+// ...the generated runtime, as `meow workflows eject` writes it
 ```
+
+Edit only `meta` and the JSON; the generated runtime drives Claude Code while
+`meow run` reads the same graph without executing JavaScript. Arbitrary native
+Claude scripts can live in `.claude/workflows/`; the CLI requires MEOW's graph.
+TOML workflows still load; `meow workflows migrate` converts explicitly (`--check`
+previews). `meow sync` publishes JS copies without overwriting user workflows.
 
 Gate `blocks` defaults to loop inside loops, delivery outside:
 
@@ -193,7 +192,8 @@ Status shows workflow and stages. Journals retain fingerprints, completed
 top-level IDs, and the active loop/step. Resume rejects changed definitions,
 skips completed top-level steps, and enters interrupted loops review-first;
 evidence freshness/delivery guards still apply. Role session IDs stay Claude's.
+Runs with older byte-based fingerprints cannot validate the new shipped files;
+finish paused runs with their original MEOW version before upgrading.
 
-`meow native workflow NAME` inspects resolved JSON; `native prompt ROLE`
-renders resolved instructions/models. Native helpers do not drive custom
-workflow trees; `/meow:run` uses CLI for named workflows.
+`meow native workflow NAME` inspects resolved JSON; `native stage` renders
+custom stages and reads their verdicts. `/meow:run` uses CLI for named workflows.

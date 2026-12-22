@@ -10,6 +10,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from meow.project.home import is_home_dir
+
 # Every role whose SDK options go through `Agent.options()`.
 SKILL_ROLES = frozenset({
     "explorer",
@@ -54,8 +56,15 @@ class CustomSource:
 
     @property
     def delegate(self) -> bool:
-        """Agents from a `[custom].agents` entry are offered as subagents."""
-        return self.kind == "agents" and self.config_file is not None and not self.kit
+        """Native and configured agents are offered as subagents."""
+        return (
+            self.kind == "agents"
+            and not self.kit
+            and (
+                self.config_file is not None
+                or (self.path.name == "agents" and self.path.parent.name == ".claude")
+            )
+        )
 
 
 def builtin_dir() -> Path:
@@ -73,7 +82,7 @@ def builtin_sources() -> list[CustomSource]:
 
 def conventional_sources(project_dir: Path, user_dir: Path) -> list[CustomSource]:
     """Each scope's conventional agent, workflow, and skill directories that exist."""
-    return [
+    found = [
         CustomSource(
             kind,
             _resolved_source(
@@ -87,33 +96,41 @@ def conventional_sources(project_dir: Path, user_dir: Path) -> list[CustomSource
             project_dir=project_dir if scope == "project" else None,
         )
         for scope in ("local", "project", "user")
+        if scope == "user" or not is_home_dir(project_dir)
         for kind in KINDS
         if conventional_dir(scope, kind, project_dir, user_dir).is_dir()
     ]
 
+    old_user = Path(user_dir) / "plugin/skills"
+    if old_user.is_dir():
+        found.append(CustomSource("skills", old_user, "user", None))
+    for scope, base in (("project", Path(project_dir)), ("user", Path.home())):
+        if scope == "project" and is_home_dir(project_dir):
+            continue
+        path = base / ".claude/agents"
+        if path.is_dir():
+            found.append(
+                CustomSource(
+                    "agents",
+                    _resolved_source(path, scope, project_dir, "native Claude agents"),
+                    scope,
+                    None,
+                    project_dir=project_dir if scope == "project" else None,
+                )
+            )
+    return found
 
-# Claude Code loads a plugin folder under the project's `.claude/skills/` in
-# place, with no marketplace: nothing in its per-user registry for checkouts
-# and worktrees to fight over, no relative path, no settings entry.
+
+# Claude Code discovers project skills directly in its native folder.
 CLAUDE_SKILLS = Path(".claude") / "skills"
 
 
 def scope_plugin_dir(scope: str, project_dir: Path, user_dir: Path) -> Path:
-    """The scope's Claude plugin root; its `skills/` folder holds custom skills.
-
-    Project and local plugins live in `.claude/skills/meow-<scope>/`; the user
-    plugin in `~/.meow/plugin/`, loaded through `CLAUDE_CODE_PLUGIN_DIRS`.
-    """
-    if scope == "user":
-        return Path(user_dir) / _PLUGIN_DIR
-    return Path(project_dir) / CLAUDE_SKILLS / f"meow-{scope}"
-
-
-def linked_plugin_dir(scope: str, project_dir: Path, user_dir: Path) -> Path:
-    """Generated plugin root holding copies of `[custom].skills` directories."""
-    if scope == "user":
-        return Path(user_dir) / "linked" / _PLUGIN_DIR
-    return Path(project_dir) / CLAUDE_SKILLS / f"meow-{scope}-linked"
+    """Archive for legacy plugin hook metadata; fresh projects need none."""
+    base = (
+        Path(user_dir) if scope == "user" else _scope_base(scope, project_dir, user_dir)
+    )
+    return base / "migrations" / "plugins" / scope
 
 
 def legacy_plugin_dir(scope: str, project_dir: Path, linked: bool = False) -> Path:
@@ -124,8 +141,9 @@ def legacy_plugin_dir(scope: str, project_dir: Path, linked: bool = False) -> Pa
 
 def conventional_dir(scope: str, kind: str, project_dir: Path, user_dir: Path) -> Path:
     """Where `meow ... eject --scope <scope>` puts a definition, or a skill goes."""
-    if kind == "skills":
-        return scope_plugin_dir(scope, project_dir, user_dir) / "skills"
+    if kind == "skills" and scope != "local":
+        base = Path.home() if scope == "user" else Path(project_dir)
+        return base / ".claude" / "skills"
     return _scope_base(scope, project_dir, user_dir) / kind
 
 
@@ -245,6 +263,19 @@ def _roles(value: object, kind: str, where: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(value))
 
 
+def _source_alias(value, kind, base):
+    """Keep references to retired generated agent wrappers working after migration."""
+    if kind != "agents" or not isinstance(value, str):
+        return value
+    path = Path(value.replace("\\", "/")).expanduser()
+    candidate = path if path.is_absolute() else base / path
+    retired = path.parts[-3:] in {
+        (".claude", "agents", "meow"),
+        (".claude", "agents", "meow-local"),
+    }
+    return str(path.parent) if retired and not candidate.exists() else value
+
+
 def _directory(value: object, scope: str, base: Path, where: str) -> Path:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{where} must set a non-empty 'path'")
@@ -273,7 +304,7 @@ def _entry(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]
     unknown = sorted(set(raw) - _ENTRY_KEYS)
     if unknown:
         raise ValueError(f"{where} has unknown key(s) {unknown}")
-    path = _directory(raw.get("path"), scope, base, where)
+    path = _directory(_source_alias(raw.get("path"), kind, base), scope, base, where)
     roles = _roles(raw["roles"], kind, where) if "roles" in raw else ()
     missing = scope == "user" and not path.is_dir()
     return CustomSource(

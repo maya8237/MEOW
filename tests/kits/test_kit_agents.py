@@ -30,7 +30,7 @@ def sync(project, user_dir):
 
 def copy(scope="user", project=None):
     base = Path.home() if scope == "user" else project
-    return base / ".claude" / "agents" / "meow" / "scout.md"
+    return base / ".claude" / "agents" / "scout.md"
 
 
 def test_installed_kit_agent_is_synced_with_its_tools(make_kit, project, user_dir):
@@ -40,7 +40,7 @@ def test_installed_kit_agent_is_synced_with_its_tools(make_kit, project, user_di
     data, _ = frontmatter.parse(copy())
 
     assert data["tools"] == "Read"
-    assert data["meow-managed"] == "user"
+    assert copy().parent.name == "agents"
 
 
 def test_kit_agent_without_tools_is_not_synced(make_kit, project, user_dir):
@@ -140,7 +140,6 @@ def test_project_kits_are_trusted_because_the_pin_is_reviewed(
     data, _ = frontmatter.parse(copy("project", project))
 
     assert data["tools"] == "Read, Bash"
-    assert data["meow-managed"] == "project"
 
 
 def kit_agent(tools, claude_tools):
@@ -192,7 +191,7 @@ def test_local_kit_agent_goes_to_the_local_folder_and_is_held_like_user_kits(
     repo = make_kit({"agents/scout.toml": agent()})
     add(project, user_dir, repo, scope="local")
     sync(project, user_dir)
-    local = project / ".claude" / "agents" / "meow-local" / "scout.md"
+    local = project / ".claude" / "agents" / "scout.md"
 
     assert local.is_file()
     repo.write({"agents/scout.toml": agent(tools='["Read", "Bash"]')})

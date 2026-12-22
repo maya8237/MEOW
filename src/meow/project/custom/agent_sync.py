@@ -2,7 +2,7 @@
 
 Claude Code scans `.claude/agents/` (project, local) and `~/.claude/agents/`
 (user) recursively and reloads them live. Each opted-in agent is written as
-`meow/<name>.md` (local: `meow-local/`) from its standalone-rendered prompt. Only
+`<name>.md` from its standalone-rendered prompt. Only
 fields on `ALLOWED` are written: never permissions, MCP servers, or hooks, so a
 synced agent cannot grant itself access. Copies carry `meow-managed: <scope>`;
 sync replaces or removes only files that carry it, and never touches an agent of
@@ -13,12 +13,12 @@ project copies are meant to be committed.
 import hashlib
 import json
 import os
-import re
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from meow.project.custom import frontmatter
-from meow.project.custom.agent_files import GENERATED_KEY
+from meow.project.custom.agent_files import GENERATED_KEY, generated_scope
 from meow.project.custom.definitions import PLUGIN_NAME, CustomAgent
 from meow.project.custom.flat_skills import write_exclude_block
 from meow.project.custom.kit_agents import agent_hold
@@ -30,7 +30,6 @@ from meow.project.custom.standalone import (
 from meow.project.home import is_home_dir
 
 AGENT_SCOPES = ("project", "local", "user")
-FOLDERS = {"project": "meow", "local": "meow-local", "user": "meow"}
 # Every frontmatter key a synced agent may carry.
 ALLOWED = (
     "name",
@@ -43,8 +42,6 @@ ALLOWED = (
 )
 _EXCLUDE_BEGIN = "# >>> MEOW local agents (generated)"
 _EXCLUDE_END = "# <<< MEOW local agents"
-# `\r?` because a Windows checkout with autocrlf gives the copy CRLF endings.
-_OWNER = re.compile(rf"^{GENERATED_KEY}:[ \t]*(\S+)[ \t]*\r?$", re.MULTILINE)
 
 Wanted = dict[str, CustomAgent]
 Picks = tuple[tuple[str, str], ...]  # (scope, agent name) from `[claude].agents`
@@ -92,17 +89,12 @@ def agents_dir(scope: str, project_dir: Path) -> Path:
 
 
 def agents_root(scope: str, project_dir: Path) -> Path:
-    return agents_dir(scope, project_dir) / FOLDERS[scope]
+    return agents_dir(scope, project_dir)
 
 
 def _owner(path: Path) -> str | None:
     """The scope that generated `path`, or None when it is not MEOW's."""
-    try:
-        head = path.read_bytes()[:4096].decode("utf-8", errors="replace")
-    except OSError:
-        return None
-    match = _OWNER.search(head)
-    return match.group(1) if match else None
+    return generated_scope(path)
 
 
 def _label(agent: CustomAgent, project_dir: Path) -> str:
@@ -172,6 +164,7 @@ class Plan:
     project_dir: Path
     wanted: Wanted
     held: dict[str, str] = field(default_factory=dict)  # name -> why it waits
+    protected: frozenset[str] = frozenset()
 
 
 def make_plan(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] -- one value per input of the plan
@@ -188,21 +181,39 @@ def make_plan(  # ruff: ignore[too-many-arguments, too-many-positional-arguments
     """
     if _shares_user_folder(scope, project_dir):
         return Plan(scope, Path(project_dir), {})
+    local_names = {name for pick_scope, name in picks if pick_scope == "local"}
+    local_names.update(
+        agent.name
+        for agent in catalog
+        if agent.source.scope == "local" and syncs(agent)
+    )
     wanted = {
         agent.name: agent
         for agent in catalog
-        if syncs(agent) and agent.source.scope == scope
+        if syncs(agent)
+        and agent.source.scope == scope
+        and not (scope == "project" and agent.name in local_names)
     }
     by_name = {agent.name: agent for agent in catalog}
     for pick_scope, name in picks:
-        if pick_scope == scope and name in by_name:
+        if (
+            pick_scope == scope
+            and name in by_name
+            and not (scope == "project" and name in local_names)
+        ):
             wanted[name] = by_name[name]
     held = {
         name: reason
         for name, agent in wanted.items()
         if (reason := agent_hold(agent, project_dir, user_dir))
     }
-    return Plan(scope, Path(project_dir), wanted, held)
+    return Plan(
+        scope,
+        Path(project_dir),
+        wanted,
+        held,
+        frozenset(local_names) if scope == "project" else frozenset(),
+    )
 
 
 def _foreign_names(folder: Path) -> dict[str, Path]:
@@ -250,16 +261,43 @@ def _blocked(plan: Plan, agent: CustomAgent, foreign: dict[str, Path]) -> str | 
     target = agents_root(plan.scope, plan.project_dir) / f"{agent.name}.md"
     if agent.name in plan.held:
         return f"{label}: {plan.held[agent.name]}"
-    if other := foreign.get(agent.name):
+    other = foreign.get(agent.name)
+    if other is not None and other.resolve() != agent.file.resolve():
         return (
             f"{label}: {other} already defines an agent with this name, so MEOW "
             "did not write its copy; rename one of the two"
         )
-    if target.exists() and _owner(target) != plan.scope:
+    return _target_problem(plan, agent, target)
+
+
+def _target_problem(plan, agent, target):
+    owner = _owner(target)
+    if plan.scope == "local" and owner == "project":
+        tracked = subprocess.run(
+            [
+                "git",
+                "ls-files",
+                "--error-unmatch",
+                "--",
+                str(target.relative_to(plan.project_dir)),
+            ],
+            cwd=plan.project_dir,
+            capture_output=True,
+            check=False,
+        )
+        if tracked.returncode == 0:
+            return (
+                f"{_where(plan, agent)}: shared agent is tracked; "
+                "local definition stays MEOW-only"
+            )
+    if (
+        target.exists()
+        and owner not in AGENT_SCOPES
+        and target.resolve() != agent.file.resolve()
+    ):
         return (
-            f"{label}: that file exists but MEOW did not create it, so it was left "
-            "unchanged and your agent is not synced; rename your agent, or delete "
-            "the file if it is a leftover"
+            f"{_where(plan, agent)}: that file exists but MEOW did not create it, "
+            "so it was left unchanged and your agent is not synced; rename your agent"
         )
     return None
 
@@ -273,12 +311,15 @@ def _problem(
         return message, False
     scope, project_dir = plan.scope, plan.project_dir
     target = agents_root(scope, project_dir) / f"{agent.name}.md"
+    if target.resolve() == agent.file.resolve() or (
+        target.exists()
+        and target.read_text(encoding="utf-8", errors="replace")
+        == generated_text(agent, scope, project_dir)
+    ):
+        return None
     if not target.exists():
         outcome = "synced" if fix else "not synced"
         return f"{_where(plan, agent)}: {outcome} for Claude Code", True
-    current = target.read_text(encoding="utf-8", errors="replace")
-    if current == generated_text(agent, scope, project_dir):
-        return None
     outcome = (
         "stale copy refreshed" if fix else "out of date; edit the source, not the copy"
     )
@@ -308,7 +349,11 @@ def _stale_problems(plan: Plan, *, fix: bool) -> list[str]:
     root = agents_root(scope, plan.project_dir)
     found = []
     for path in sorted(root.glob("*.md")) if root.is_dir() else []:
-        if path.stem in plan.wanted or _owner(path) != scope:
+        if (
+            path.stem in plan.wanted
+            or path.stem in plan.protected
+            or _owner(path) != scope
+        ):
             continue
         outcome = "copy removed" if fix else "source removed or not opted in"
         found.append(f"{scope} agent '{path.stem}' ({path}): {outcome}")
@@ -325,7 +370,11 @@ def agent_problems(plan: Plan, *, fix: bool) -> list[str]:
     found = _wanted_problems(plan, fix=fix)
     found += _stale_problems(plan, fix=fix)
     if fix and plan.scope == "local":
-        rules = ["/.claude/agents/meow-local/"] if plan.wanted else []
+        rules = [
+            f"/.claude/agents/{path.name}"
+            for path in agents_root(plan.scope, plan.project_dir).glob("*.md")
+            if _owner(path) == "local"
+        ]
         write_exclude_block(plan.project_dir, _EXCLUDE_BEGIN, _EXCLUDE_END, rules)
     return found
 

@@ -36,10 +36,21 @@ class HookResult:
     hook: str
     exit_code: int | None  # None: timed out or failed to start
     stderr: str = ""
+    output: dict | None = None
 
     @property
     def blocking(self) -> bool:
-        return self.exit_code == BLOCK_EXIT_CODE
+        data = self.output or {}
+        specific = data.get("hookSpecificOutput") or {}
+        return (
+            self.exit_code == BLOCK_EXIT_CODE
+            or data.get("continue") is False
+            or data.get("decision") == "block"
+            or (
+                isinstance(specific, dict)
+                and specific.get("permissionDecision") == "deny"
+            )
+        )
 
 
 def matching(hooks: Iterable[CustomHook], payload: dict) -> list[CustomHook]:
@@ -48,7 +59,8 @@ def matching(hooks: Iterable[CustomHook], payload: dict) -> list[CustomHook]:
     return [
         hook
         for hook in hooks
-        if hook.matcher is None or re.fullmatch(hook.matcher, tool)
+        if hook.matcher is None
+        or (re.search if hook.native_matcher else re.fullmatch)(hook.matcher, tool)
     ]
 
 
@@ -68,20 +80,29 @@ async def run_hook(
         "MEOW_HOOK": hook.name,
         "MEOW_EVENT": hook.event,
         "MEOW_ROLE": role or "",
+        "CLAUDE_PROJECT_DIR": str(cwd),
     }
+    if hook.native_matcher:
+        env["CLAUDE_PLUGIN_ROOT"] = str(
+            hook.file.parent.parent
+            if hook.file.parent.name == "hooks"
+            else hook.file.parent
+        )
     try:
         process = await asyncio.create_subprocess_shell(
             hook.command,
             cwd=cwd,
             env=env,
             stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE
+            if hook.native_matcher
+            else asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
             start_new_session=os.name != "nt",
         )
         data = json.dumps({**payload, "hook_event_name": hook.event}).encode()
         try:
-            _, stderr = await asyncio.wait_for(
+            stdout, stderr = await asyncio.wait_for(
                 process.communicate(data), timeout=hook.timeout
             )
         except TimeoutError:
@@ -97,7 +118,27 @@ async def run_hook(
         logger.warning(
             "user_hook_error", hook=hook.name, exit_code=process.returncode, stderr=text
         )
-    return HookResult(hook.name, process.returncode, text)
+    output, text = (
+        _native_output(stdout, text)
+        if hook.native_matcher and process.returncode == 0
+        else (None, text)
+    )
+    return HookResult(hook.name, process.returncode, text, output)
+
+
+def _native_output(stdout: bytes | None, stderr: str) -> tuple[dict | None, str]:
+    try:
+        value = json.loads(stdout or b"{}")
+    except ValueError:
+        return None, stderr
+    if not isinstance(value, dict):
+        return None, stderr
+    specific = value.get("hookSpecificOutput") or {}
+    reason = (
+        specific.get("permissionDecisionReason") if isinstance(specific, dict) else ""
+    )
+    text = str(value.get("reason") or value.get("stopReason") or reason or stderr)
+    return value, text[:_STDERR_LIMIT]
 
 
 def blocking_message(results: Iterable[HookResult]) -> str:
@@ -131,9 +172,24 @@ def _callback(hooks: list[CustomHook], event: str, cwd: Path, role: str):
         chosen = matching(hooks, input_data)
         results = [await run_hook(hook, input_data, cwd, role) for hook in chosen]
         message = blocking_message(results)
-        return feedback(event, message) if message else {}
+        return feedback(event, message) if message else context_output(results)
 
     return run_user_hooks
+
+
+def context_output(results: Iterable[HookResult]) -> dict:
+    """Keep native informational output; permission approvals remain code-owned."""
+    messages = []
+    for result in results:
+        data = result.output or {}
+        specific = data.get("hookSpecificOutput") or {}
+        for text in (
+            data.get("systemMessage"),
+            specific.get("additionalContext") if isinstance(specific, dict) else None,
+        ):
+            if isinstance(text, str) and text:
+                messages.append(text)
+    return {"systemMessage": "\n\n".join(messages)} if messages else {}
 
 
 def sdk_hooks(

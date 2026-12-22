@@ -114,13 +114,28 @@ def _markdown_values(data: dict, path: Path) -> dict[str, object]:
     return values
 
 
+def generated_scope(path: Path) -> str | None:
+    """Ownership metadata counts only inside an agent's frontmatter header."""
+    try:
+        lines = (
+            path.read_bytes()[:4096].decode("utf-8-sig", errors="replace").splitlines()
+        )
+    except OSError:
+        return None
+    if not lines or lines[0].strip() != "---":
+        return None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if line.startswith(f"{GENERATED_KEY}:"):
+            scope = line.split(":", 1)[1].strip().strip("\"'")
+            return scope if scope in {"local", "project", "user"} else None
+    return None
+
+
 def is_generated(path: Path) -> bool:
     """Whether `path` is a Claude Code copy MEOW generated, not a definition."""
-    try:
-        head = path.read_bytes()[:4096].decode("utf-8-sig", errors="replace")
-    except OSError:
-        return False
-    return any(line.startswith(f"{GENERATED_KEY}:") for line in head.splitlines())
+    return generated_scope(path) is not None
 
 
 def read_markdown_settings(data: dict, path: Path) -> dict[str, object]:

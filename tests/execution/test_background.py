@@ -326,6 +326,7 @@ def test_orchestrator_task_launch_uses_seed(tmp_path, monkeypatch):
         return SimpleNamespace(pid=worker_pid)
 
     monkeypatch.setattr(background.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(background, "_process_identity", lambda pid: "worker-identity")
     seed = background.RunSeed(
         "orchestrator", "do it", tmp_path / "wt", "orchestrator/abc-t1"
     )

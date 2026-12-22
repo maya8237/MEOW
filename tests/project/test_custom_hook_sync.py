@@ -40,6 +40,9 @@ def write(path: Path, text: str) -> None:
 
 
 def sync(project, home, scopes=("local", "project", "user")):
+    from meow.project.custom.registration import old_layout
+
+    old_layout(project, apply=True)
     hooks = load_config(project)["customizations"].hooks
     return sync_hook_plugins(hooks, project, home / ".meow", scopes)
 
@@ -179,7 +182,9 @@ def test_hooks_json_from_the_old_plugin_location_is_cleaned_up(project, home):
 
     assert any("old plugin location" in line for line in sync(project, home))
 
-    assert json.loads(old_file.read_text())["hooks"] == {"Stop": [mine]}
+    assert not old_file.exists()
+    archived = project / ".meow/migrations/plugins/project/hooks/hooks.json"
+    assert json.loads(archived.read_text())["hooks"] == {"Stop": [mine]}
 
 
 def test_malformed_settings_are_reported_not_overwritten(project, home):

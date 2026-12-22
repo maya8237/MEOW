@@ -43,6 +43,7 @@ def _plugin_dir_leftover(user_dir: Path, mode: str) -> list[str]:
     for root in (
         scope_plugin_dir("user", user_dir, user_dir),
         Path(user_dir) / "linked" / "plugin",
+        Path(user_dir) / "plugin",
     ):
         if settings.is_file() and plugin_dir_registered(settings, root):
             if mode == CHECK:
@@ -61,7 +62,14 @@ def _scope_problems(
     if scope != "user" and is_home_dir(project_dir):
         return []  # run from home, project and local would write the user's folder
     wanted = configured_wanted(scope, project_dir, skills)
-    found = flat_problems(scope, project_dir, wanted, fix=mode != CHECK)
+    protected = (
+        frozenset(skill.name for skill in skills if skill.source.scope == "local")
+        if scope == "project"
+        else frozenset()
+    )
+    found = flat_problems(
+        scope, project_dir, wanted, fix=mode != CHECK, protected=protected
+    )
     if scope == "user":
         found += _plugin_dir_leftover(user_dir, mode)
     return found

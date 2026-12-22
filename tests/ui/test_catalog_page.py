@@ -1,7 +1,6 @@
 import http.client
 import json
 import re
-import shutil
 import subprocess
 import threading
 from http import HTTPStatus
@@ -21,11 +20,21 @@ from meow.ui.server import _Server
 def project(tmp_path):
     workflows = tmp_path / ".meow" / "workflows"
     workflows.mkdir(parents=True)
-    shutil.copy(builtin_dir() / "workflows" / "quick.toml", workflows / "nightly.toml")
+    (workflows / "nightly.js").write_text(
+        (builtin_dir() / "workflows" / "quick.js")
+        .read_text(encoding="utf-8")
+        .replace('"quick"', '"nightly"', 2),
+        encoding="utf-8",
+    )
 
     agents = tmp_path / ".meow" / "agents"
     agents.mkdir(parents=True)
-    shutil.copy(builtin_dir() / "agents" / "explorer.toml", agents / "triage.toml")
+    (agents / "triage.md").write_text(
+        (builtin_dir() / "agents" / "explorer.md")
+        .read_text(encoding="utf-8")
+        .replace("name: explorer", "name: triage", 1),
+        encoding="utf-8",
+    )
 
     skill = tmp_path / "tools" / "skills" / "notes"
     skill.mkdir(parents=True)
@@ -171,8 +180,10 @@ def test_catalog_bytes_follow_file_changes(project):
     try:
         first = server.catalog_bytes()
         assert server.catalog_bytes() is first
-        (project / ".meow" / "workflows" / "fresh.toml").write_text(
-            (builtin_dir() / "workflows" / "quick.toml").read_text(encoding="utf-8"),
+        (project / ".meow" / "workflows" / "fresh.js").write_text(
+            (builtin_dir() / "workflows" / "quick.js")
+            .read_text(encoding="utf-8")
+            .replace('"quick"', '"fresh"', 2),
             encoding="utf-8",
         )
         assert b'"fresh"' in server.catalog_bytes()
@@ -203,11 +214,11 @@ def test_create_agent_copies_existing_definition(running, project):
     )
 
     assert status == HTTPStatus.CREATED
-    created = project / ".meow" / "agents" / "helper.toml"
+    created = project / ".meow" / "agents" / "helper.md"
     assert body["file"] == str(created)
     text = created.read_text(encoding="utf-8")
-    assert text.startswith('name = "helper"\ndescription = "Helps out."\n')
-    assert "ejected_from" not in text
+    assert text.startswith('---\nname: helper\ndescription: "Helps out."\n')
+    assert "ejected" not in text
     agents = {item["name"]: item for item in build_catalog(project)["agents"]}
     assert agents["helper"]["scope"] == "project"
 
@@ -255,19 +266,23 @@ def test_remember_unicode_repository_preserves_existing_choices(project, tmp_pat
     ]
 
 
+def _fresh_definition(folder, kind):
+    if kind == "skills":
+        target = folder / "fresh" / "SKILL.md"
+        target.parent.mkdir()
+        return target, "---\nname: fresh\ndescription: Before.\n---\nBody.\n"
+    suffix, template = (".md", "explorer") if kind == "agents" else (".js", "quick")
+    text = (builtin_dir() / kind / f"{template}{suffix}").read_text(encoding="utf-8")
+    text = text.replace("name: explorer", "name: fresh", 1)
+    return folder / f"fresh{suffix}", text.replace('"quick"', '"fresh"', 2)
+
+
 @pytest.mark.parametrize("kind", ["skills", "agents", "workflows"])
 @pytest.mark.parametrize("scope", ["project", "user"])
 def test_catalog_refreshes_table_form_custom_sources(project, tmp_path, kind, scope):
     folder = tmp_path / "definitions"
     folder.mkdir()
-    if kind == "skills":
-        target = folder / "fresh" / "SKILL.md"
-        target.parent.mkdir()
-        text = "---\nname: fresh\ndescription: Before.\n---\nBody.\n"
-    else:
-        target = folder / "fresh.toml"
-        template = "explorer" if kind == "agents" else "quick"
-        text = (builtin_dir() / kind / f"{template}.toml").read_text(encoding="utf-8")
+    target, text = _fresh_definition(folder, kind)
     target.write_text(text, encoding="utf-8")
     config = (
         project / ".meow" / "config.toml"
@@ -314,8 +329,7 @@ def test_create_skill_lands_in_project_plugin_and_registers_it(running, project)
     )
 
     assert status == HTTPStatus.CREATED
-    plugin = project / ".claude" / "skills" / "meow-project"
-    assert Path(body["file"]) == plugin / "skills" / "journal" / "SKILL.md"
+    assert Path(body["file"]) == project / ".claude/skills/journal/SKILL.md"
     # Published natively, so Claude Code picks it up without a restart.
     assert (project / ".claude" / "skills" / "journal" / "SKILL.md").is_file()
     assert not (project / ".claude" / "settings.json").exists()
@@ -331,7 +345,7 @@ def test_create_skill_copies_existing_skill(running, project):
     )
 
     assert status == HTTPStatus.CREATED
-    copied = project / ".claude/skills/meow-project/skills/notes-copy/SKILL.md"
+    copied = project / ".claude/skills/notes-copy/SKILL.md"
     assert copied.read_text(encoding="utf-8").startswith("---\nname: notes-copy\n")
     assert "Body." in copied.read_text(encoding="utf-8")
 
@@ -340,7 +354,7 @@ def test_create_skill_without_any_config_needs_no_custom_table(tmp_path):
     status, _ = _create(tmp_path, "skills", {"name": "fresh", "description": "New."})
 
     assert status == HTTPStatus.CREATED
-    assert (tmp_path / ".claude/skills/meow-project/skills/fresh/SKILL.md").is_file()
+    assert (tmp_path / ".claude/skills/fresh/SKILL.md").is_file()
     assert not (tmp_path / ".meow" / "config.toml").exists()
     assert "fresh" in {item["name"] for item in build_catalog(tmp_path)["skills"]}
 
@@ -371,7 +385,7 @@ def test_create_at_local_scope(running, project):
     )
 
     assert status == HTTPStatus.CREATED
-    assert (project / ".meow" / "local" / "agents" / "localhelper.toml").is_file()
+    assert (project / ".meow" / "local" / "agents" / "localhelper.md").is_file()
 
 
 def test_create_at_user_scope(running, project, tmp_path, monkeypatch):
@@ -390,7 +404,7 @@ def test_create_at_user_scope(running, project, tmp_path, monkeypatch):
     )
 
     assert status == HTTPStatus.CREATED
-    assert (home / "workflows" / "shared-flow.toml").is_file()
+    assert (home / "workflows" / "shared-flow.js").is_file()
 
 
 def test_create_user_skill_is_published_to_the_user_claude_folder(
@@ -408,7 +422,7 @@ def test_create_user_skill_is_published_to_the_user_claude_folder(
     )
 
     assert status == HTTPStatus.CREATED
-    assert (home / "plugin" / "skills" / "shared" / "SKILL.md").is_file()
+    assert not (home / "plugin").exists()
     assert (fake_user / ".claude" / "skills" / "shared" / "SKILL.md").is_file()
 
 
@@ -430,8 +444,8 @@ def test_create_in_chosen_repo(running, project, tmp_path, monkeypatch):
     )
 
     assert status == HTTPStatus.CREATED
-    assert (other / ".meow" / "agents" / "helper.toml").is_file()
-    assert not (project / ".meow" / "agents" / "helper.toml").exists()
+    assert (other / ".meow" / "agents" / "helper.md").is_file()
+    assert not (project / ".meow" / "agents" / "helper.md").exists()
 
 
 def test_create_rejects_repo_not_in_list(running, tmp_path, monkeypatch):
@@ -500,7 +514,7 @@ def test_create_rejects_bad_requests(running, project):
     )
     assert status == HTTPStatus.FORBIDDEN
 
-    assert not (project / ".meow" / "agents" / "fresh.toml").exists()
+    assert not (project / ".meow" / "agents" / "fresh.md").exists()
 
 
 def test_user_skill_loads_when_the_repo_is_the_home_folder(tmp_path, monkeypatch):

@@ -168,7 +168,7 @@ RENDERS_STANDALONE = {"explorer", "lint-fixer", "review-fixer", "reviewer"}
 def test_builtin_standalone_support_is_pinned():
     from meow.project.custom import builtin_dir
 
-    names = sorted(path.stem for path in (builtin_dir() / "agents").glob("*.toml"))
+    names = sorted(path.stem for path in (builtin_dir() / "agents").glob("*.md"))
     renders = {name for name in names if not standalone_problems(builtin_agent(name))}
 
     assert renders == RENDERS_STANDALONE
@@ -177,7 +177,7 @@ def test_builtin_standalone_support_is_pinned():
 def test_builtins_do_not_opt_in():
     from meow.project.custom import builtin_dir
 
-    for path in (builtin_dir() / "agents").glob("*.toml"):
+    for path in (builtin_dir() / "agents").glob("*.md"):
         assert not syncs(builtin_agent(path.stem))
 
 

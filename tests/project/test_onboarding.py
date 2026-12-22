@@ -467,17 +467,43 @@ def test_old_boundary_is_upgraded_for_hooks_and_claude_skills_plugins(repo):
         ".meow/hooks/guard.toml",
         ".meow/agents/a.toml",
         ".meow/workflows/w.toml",
-        ".claude/skills/meow-project/skills/s/SKILL.md",
-        ".claude/skills/meow-project/hooks/hooks.json",
+        ".claude/skills/team/SKILL.md",
+        ".claude/agents/team.md",
     ):
         assert not _ignored(repo, rel), rel
     for rel in (
         ".meow/local/hooks/guard.toml",
         ".meow/linked/plugin/skills/s/SKILL.md",
         ".meow/plugin/skills/s/SKILL.md",
-        ".claude/skills/meow-local/skills/s/SKILL.md",
-        ".claude/skills/meow-project-linked/skills/s/SKILL.md",
-        ".claude/skills/meow-local-linked/skills/s/SKILL.md",
+        ".meow/local/skills/s/SKILL.md",
     ):
         assert _ignored(repo, rel), rel
     assert boundary_ok(repo)
+
+
+def test_native_claude_definitions_can_be_shared_alongside_meow(repo):
+    (repo / ".gitignore").write_text(".claude/\n", encoding="utf-8")
+    repair_boundary(repo)
+    paths = [
+        ".claude/skills/team/SKILL.md",
+        ".claude/skills/team/scripts/run.py",
+        ".claude/agents/team.md",
+        ".claude/commands/team.md",
+        ".claude/rules/team.md",
+        ".claude/workflows/team.js",
+        ".claude/settings.json",
+    ]
+    for name in paths:
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("shared")
+    subprocess.run(["git", "add", "--", *paths], cwd=repo, check=True)
+    tracked = subprocess.check_output(["git", "ls-files"], cwd=repo, text=True)
+    assert set(tracked.splitlines()) == set(paths)
+    for private in [
+        ".claude/settings.local.json",
+        ".meow/local/agents/team.md",
+        ".meow/local/skills/team/SKILL.md",
+    ]:
+        assert _ignored(repo, private)
+    assert repair_boundary(repo) is False

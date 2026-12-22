@@ -90,9 +90,9 @@ def test_un_onboard_removes_project_setup_and_preserves_other_hooks(tmp_path):
     module["un_onboard"](project)
     module["un_onboard"](project)
     assert not (project / ".meow").exists()
-    assert (project / ".gitignore").read_text() == (
-        "dist/\n.claude/settings.local.json\n"
-    )
+    rules = (project / ".gitignore").read_text().splitlines()
+    assert {"dist/", ".claude/settings.local.json", "!.claude/skills/"} <= set(rules)
+    assert not any("meow" in rule for rule in rules)
     data = json.loads(settings.read_text())
     assert data["hooks"]["Stop"] == [other]
     assert data["enabledPlugins"] == {"other@other": True}
@@ -392,3 +392,28 @@ def test_schedule_waiters_are_found_and_stopped(monkeypatch):
     assert module["find_waiters"]() == [11]
     module["stop_waiters"]([11])
     assert killed == [11]
+
+
+def test_uninstall_removes_generated_workflows_and_preserves_native_files(tmp_path):
+    module = runpy.run_path(str(SCRIPT))
+    folder = tmp_path / ".claude/workflows"
+    folder.mkdir(parents=True)
+    generated = folder / "meow.js"
+    generated.write_text("export const meta = {}\n// meow-managed-workflow: project\n")
+    own = folder / "mine.js"
+    own.write_text("my workflow")
+    module["remove_published_workflows"](folder)
+    assert not generated.exists() and own.read_text() == "my workflow"
+
+
+def test_uninstall_removes_owned_agents_but_preserves_user_prompts(tmp_path):
+    module = runpy.run_path(str(SCRIPT))
+    root = tmp_path / "agents"
+    root.mkdir()
+    owned = root / "copy.md"
+    owned.write_text("---\nname: copy\nmeow-managed: project\n---\nBody\n")
+    user = root / "mine.md"
+    text = "---\nname: mine\ndescription: Mine\n---\nExample:\nmeow-managed: project\n"
+    user.write_text(text)
+    module["remove_published_agents"](root)
+    assert not owned.exists() and user.read_text() == text

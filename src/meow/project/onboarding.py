@@ -23,7 +23,7 @@ from meow.project.command_detection import (
 )
 from meow.project.config import _merge_config, config_paths
 from meow.project.config_files import GENERATED_SKILL_PATHS
-from meow.project.custom.flat_skills import local_skill_paths
+from meow.project.custom.flat_skills import local_skill_paths, write_exclude_block
 from meow.project.custom.legacy import legacy_layout
 from meow.project.home import is_home_dir
 from meow.project.repos import remember
@@ -36,14 +36,26 @@ BOUNDARY = (
     "!.meow/agents/",
     "!.meow/workflows/",
     "!.meow/hooks/",
+    "!.claude/",
+    "!.claude/skills/",
+    "!.claude/agents/",
+    "!.claude/commands/",
+    "!.claude/rules/",
+    "!.claude/workflows/",
+    "!.claude/settings.json",
     ".claude/settings.local.json",
+)
+# Rules earlier versions wrote; dropped when the boundary is repaired (their
+# folders are migrated by `custom.legacy`).
+_LEGACY_RULES = (
+    "!.meow/plugin/",
+    "!.meow/.claude-plugin/",
+    "!.meow/linked/",
+    ".claude/agents/meow-local/",
     ".claude/skills/meow-local/",
     ".claude/skills/meow-project-linked/",
     ".claude/skills/meow-local-linked/",
 )
-# Rules earlier versions wrote; dropped when the boundary is repaired (their
-# folders are migrated by `custom.legacy`).
-_LEGACY_RULES = ("!.meow/plugin/", "!.meow/.claude-plugin/", "!.meow/linked/")
 
 CONFIG_RELPATH = ".meow/config.toml"
 LOCAL_CONFIG_RELPATH = ".meow/config.local.toml"
@@ -64,16 +76,21 @@ _EXPECTED_IGNORED = {
     ".meow/kits.lock": True,
     ".meow/local/kits.lock": True,
     ".meow/skills/x/SKILL.md": False,
-    ".claude/skills/meow-project/skills/x/SKILL.md": False,
-    ".claude/skills/meow-local/skills/x/SKILL.md": True,
-    ".claude/skills/meow-project-linked/skills/x/SKILL.md": True,
-    ".claude/skills/meow-local-linked/skills/x/SKILL.md": True,
-    ".meow/agents/x.toml": False,
-    ".meow/workflows/x.toml": False,
+    ".meow/agents/x.md": False,
+    ".meow/workflows/x.js": False,
     ".meow/hooks/x.toml": False,
     ".meow/local/hooks/x.toml": True,
+    ".meow/local/skills/x/SKILL.md": True,
     ".meow/runs/x.json": True,
     ".claude/settings.local.json": True,
+    ".claude/settings.json": False,
+    ".claude/skills/team/SKILL.md": False,
+    ".claude/skills/team/scripts/check.py": False,
+    ".claude/agents/team.md": False,
+    ".claude/commands/team.md": False,
+    ".claude/rules/team.md": False,
+    ".claude/workflows/team.js": False,
+    ".meow/hooks/hooks.json": False,
 }
 
 
@@ -162,13 +179,19 @@ def repair_boundary(root: Path) -> bool:
     return True
 
 
+def _legacy_generated_paths(root: Path) -> tuple[str, ...]:
+    return tuple(
+        rel for rel in GENERATED_SKILL_PATHS if not (root / rel / "SKILL.md").is_file()
+    )
+
+
 def generated_paths(root: Path) -> tuple[str, ...]:
-    """Every personal or generated skill folder: legacy plugins and local skills."""
-    return (*GENERATED_SKILL_PATHS, *local_skill_paths(Path(root)))
+    """Legacy wrappers and owned local copies, never native user skill sources."""
+    return (*_legacy_generated_paths(root), *local_skill_paths(Path(root)))
 
 
 def _legacy_present(root: Path) -> bool:
-    return any((root / rel).exists() for rel in GENERATED_SKILL_PATHS)
+    return any((root / rel).exists() for rel in _legacy_generated_paths(root))
 
 
 def untrack_generated(root: Path) -> list[str]:
@@ -209,15 +232,21 @@ def generated_problems(root: Path) -> list[str]:
 def protect_generated(root: Path) -> list[str]:
     """Keep personal/generated skill folders out of git; returns what changed.
 
-    Acts only when one of those folders exists, so unrelated repositories are
-    never touched; sync calls it again after it creates them.
+    Refresh legacy exclusions even after migration removes their folders;
+    sync calls it again after creating private copies.
     """
     root = Path(root)
-    if not any((root / rel).exists() for rel in generated_paths(root)):
-        return []
     if not _in_git_repo(root):
         return []
     changed = []
+    write_exclude_block(
+        root,
+        "# >>> MEOW legacy generated folders",
+        "# <<< MEOW legacy generated folders",
+        [f"/{rel}/" for rel in _legacy_generated_paths(root) if (root / rel).exists()],
+    )
+    if not any((root / rel).exists() for rel in generated_paths(root)):
+        return []
     if _legacy_present(root) and repair_boundary(root):
         changed.append(".gitignore: restored MEOW's rules (personal and linked skills)")
     untracked = untrack_generated(root)

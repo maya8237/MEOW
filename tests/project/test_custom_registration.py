@@ -60,10 +60,9 @@ def skill(folder: Path, name: str) -> None:
 
 def plugins(project: Path, home: Path) -> dict[str, Path]:
     """Each scope's plugin root."""
-    skills = project / ".claude" / "skills"
     return {
-        "local": skills / "meow-local",
-        "project": skills / "meow-project",
+        "local": project / ".meow/local",
+        "project": project / ".claude",
         "user": home / ".meow" / "plugin",
     }
 
@@ -183,7 +182,7 @@ def test_sync_auto_command_prints_hook_json_and_never_fails(project, home, capsy
     from meow.cli.sync_cli import sync_command
 
     args = _build_arg_parser().parse_args(["sync", "--auto"])
-    skill(plugins(project, home)["project"] / "skills", "team")
+    skill(plugins(project, home)["local"] / "skills", "team")
     sync_command(args, project)
     output = json.loads(capsys.readouterr().out)
     assert "/reload-plugins" in output["systemMessage"]

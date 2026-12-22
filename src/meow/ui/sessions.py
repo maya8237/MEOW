@@ -321,7 +321,9 @@ def _custom_skill_names(repo: Path) -> set[str]:
     from meow.project.config import load_config
 
     return {
-        skill.qualified_name for skill in load_config(repo)["customizations"].skills
+        name
+        for skill in load_config(repo)["customizations"].skills
+        for name in (skill.name, skill.qualified_name)
     }
 
 
